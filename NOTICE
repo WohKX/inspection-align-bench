@@ -8,10 +8,10 @@ It contains no third-party source code. At run time it can use, without bundling
 Licences by folder:
   Code and documentation (inspalign/, evaluate.py, tests/, tools/, configs/, requirements.txt, *.md at the top level):
     Apache License 2.0 (see LICENSE).
-  annotations/: CC BY 4.0. Landmarks made on VisA images (credit: Kai Xuan).
+  annotations/: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Landmarks made on VisA images (credit: Kai Xuan).
   results/pcb*, results/chewing_gum*, results/fryum*: CC BY 4.0. Computed on VisA images (Zou et al., ECCV 2022).
   results/metal_nut*, results/screw*: CC BY-NC-SA 4.0. Computed on MVTec AD images (Bergmann et al., CVPR 2019):
     non-commercial use only, and adaptations must be shared under the same licence.
-  report/examples/: CC BY 4.0. Made from VisA images.
+  report/examples/: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Warped and colour-blended made on VisA images.
   The rest of report/ (figures, REPORT.md, carousel.pdf): CC BY-NC-SA 4.0, because it includes numbers computed on
     MVTec AD. No MVTec AD image, and no picture made from one, is included anywhere in this repository.
