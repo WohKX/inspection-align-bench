@@ -135,6 +135,37 @@ different runs gave identical numbers) and resumable. Output files hold paths re
 * tau is in pixels at the landmarks, so on a long part a small rotation error moves the far points a lot (on the screw, about 10 px per degree at the tip).
 * Calibration uses 30 pairs per part (10 images x 3 goldens); a threshold meeting 5 % risk on them can exceed it on the test images. The calibrated silent-wrong rates on the test images are reported as measured.
 
+## 12. Analyses after the freeze
+
+Added on 2026-11-05 (amendment A3). Nothing in sections 1-11 changes, no method is re-run, and no reported number of the frozen
+runs changes. These analyses read the published result files only (`analysis/error_anatomy.py`, output in
+`analysis/error_anatomy/`).
+
+* **Uncertainty.** 95% intervals by a bootstrap over test images (the unit, section 2): the 40 test images of each part are
+  resampled with replacement, with all their pairs, 4000 times (seed 0); the interval is the 2.5th-97.5th percentile. They
+  replace the rough "about +/-15 points" of section 11 wherever an interval is quoted.
+* **Tolerance sensitivity.** The headline is also shown at 2 x and 4 x tau, with one golden at a time, and with tau corrected
+  for the degrees of freedom of the floor (tau / sqrt((n-2)/n), section 11). These are sensitivities only; tau stays as frozen.
+* **Anatomy of a wrong accepted pose** (error k = mean landmark error / tau > 1). Near miss: k <= 2. Otherwise the error at the
+  landmarks is split into the shift of the landmarks' centre and the turn (with scale) about it:
+  mean |error|^2 = |centre shift|^2 + mean |turn part|^2 + floor_rms^2, exactly, because the residuals of a least-squares
+  similarity fit are orthogonal to any similarity motion (for a part with symmetry, the floor of the clicked labelling stands
+  in for that of the matched one). Each part is compared with tau: turned (only the turn part exceeds tau), shifted (only the
+  shift), turned and shifted (both), spread (neither alone). No fixed angle is used: the turn that alone breaks tolerance is
+  tau / radius, which ranges from under 1 degree (PCB, screw) to about 10 degrees (fryum).
+* **Part size.** The rms radius of the landmarks about their centre is estimated from the errors of poses turned 5-175 degrees
+  (turn part / |s e^(i theta) - 1|) and checked against the published landmarks where they exist.
+* **Can the score see it?** AUROC of the method's own score, correct accepted poses against accepted poses of one kind, within
+  a part, where both have at least 3.
+* **Causes.** A cause (another copy of a repeated feature, the background, end for end, ...) is claimed only where a person
+  looked at the alignment picture and wrote it into `analysis/overlay_check.csv` (a fixed sample, drawn by the script); the
+  report counts them as "looked at n, saw m".
+* **Display rounding.** From version 0.10.0 every number shown is rounded half up (26.5 -> 27); Python's default rounds half
+  to even. In `report/REPORT.md` this changed 14 cells by one point, all .5 cases, e.g. phase correlation on the PCB 57 -> 58
+  (69 of 120 pairs) and the several-goldens rows of LightGlue (DISK) 26 -> 27 and 64 -> 65. Result files are unchanged.
+* **Follow-up experiment.** A refinement step and an independent check on the poses already in the result files are
+  pre-registered in FOLLOWUP.md before they are run.
+
 ## Amendments
 
 **A1 (2026-10-22, before the final run): `sift_ransac_anms` removed.** It was a within-family variant of `sift_ransac` that changes
@@ -150,3 +181,7 @@ the release contains the annotated-pair benchmark only (the synthetic perturbati
 moments are removed); the rotation search (section 6), label-shift symmetry (section 4), multi-golden reporting (section 8) and
 calibrated thresholds (section 9) are added; the contour search covers 180/n deg anywhere in the frame; tau is set from the floor
 over all three goldens. The pilot's numbers do not enter any reported result.
+
+**A3 (2026-11-05, after the final run): section 12 added.** Analyses of the published results (uncertainty intervals, tolerance
+sensitivity, the anatomy of the wrong accepted poses) and half-up rounding of displayed numbers. No frozen setting, run or
+result file changes.

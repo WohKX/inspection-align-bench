@@ -15,7 +15,7 @@ calibrated decisions are reported next to the methods' own ones. Writes into --o
     carousel.pdf              the figures as square pages (a document post)
     examples/                 a few alignment pictures, ONLY from the parts named in --show-images (licence: see README)
 
-Every number is recomputed from results.csv; nothing is typed in by hand.
+Every number is recomputed from results.csv; nothing is typed in by hand. Numbers are rounded half up (26.5 -> 27).
 """
 import argparse
 import json
@@ -130,7 +130,7 @@ def fig_correct(res, outcome_col, path, title, subtitle):
             col = BLUE_RAMP[idx[i, j]]
             ax.add_patch(plt.Rectangle((j + 0.03, i + 0.03), 0.94, 0.94, color=col, linewidth=0))
             dark = idx[i, j] >= 6
-            ax.text(j + 0.5, i + 0.5, f"{v[i, j]:.0f}%", ha="center", va="center", fontsize=10,
+            ax.text(j + 0.5, i + 0.5, GS.half_up(v[i, j]) + "%", ha="center", va="center", fontsize=10,
                     color="#ffffff" if dark else INK, fontweight="bold" if v[i, j] == np.nanmax(v[:, j]) else "normal")
     ax.set_xlim(0, len(parts)); ax.set_ylim(len(methods), 0)
     ax.set_xticks(np.arange(len(parts)) + 0.5, [p.replace(" ", "\n", 1) if len(p) > 9 else p for p in parts]); ax.set_yticks(np.arange(len(methods)) + 0.5, [short(m) for m in methods])
@@ -198,7 +198,7 @@ def fig_confidence(conf, path):
         if len(v):
             med = float(v.median())
             ax.plot([med, med], [i - 0.28, i + 0.28], color=SERIES[0], linewidth=2.5, solid_capstyle="round", zorder=4)
-            ax.text(1.02, i, f"{med:.2f}", va="center", fontsize=8, color=INK2, transform=ax.get_yaxis_transform())
+            ax.text(1.02, i, GS.half_up(med, 2), va="center", fontsize=8, color=INK2, transform=ax.get_yaxis_transform())
     ax.axvline(0.5, color=AXIS, linewidth=0.8, zorder=1)
     ax.text(0.5, -0.75, "chance", ha="center", fontsize=7, color=MUTED)
     ax.set_xlim(0, 1); ax.set_ylim(len(methods) - 0.5, -0.9)

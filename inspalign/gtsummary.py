@@ -20,6 +20,8 @@ system that keeps several goldens would get: the method picks the golden itself,
 import argparse
 import json
 import os
+import re
+from decimal import ROUND_HALF_UP, Decimal
 
 import numpy as np
 import pandas as pd
@@ -136,6 +138,25 @@ def _q(s, q):
     return float(s.quantile(q)) if len(s) else float("nan")
 
 
+def half_up(v, nd=0):
+    """v rounded half up to nd decimals, as text (26.5 -> '27', 64.5 -> '65'); Python's round() and format() round half to
+    even. The value is first cut to 9 decimals so that 26.4999999999 from floating-point arithmetic counts as 26.5."""
+    if v is None or not np.isfinite(v):
+        return ""
+    q = Decimal(1).scaleb(-nd)
+    d = Decimal(f"{float(v):.9f}").quantize(q, rounding=ROUND_HALF_UP)
+    return str(abs(d) if d == 0 else d)                 # no "-0"
+
+
+_FIXED = re.compile(r"^\{:\.(\d+)f\}$")
+
+
+def fmt_number(v, fmt):
+    """Format with `fmt`; fixed-point formats ('{:.0f}', '{:.3f}', ...) round half up."""
+    m = _FIXED.match(fmt)
+    return half_up(v, int(m.group(1))) if m else fmt.format(v)
+
+
 def md_table(df, fmt="{:.3f}"):
     if df is None or df.empty:
         return "(none)\n"
@@ -146,7 +167,7 @@ def md_table(df, fmt="{:.3f}"):
         for c in cols:
             v = r[c]
             if isinstance(v, (float, np.floating)):
-                cells.append("" if not np.isfinite(v) else fmt.format(v))
+                cells.append("" if not np.isfinite(v) else fmt_number(v, fmt))
             else:
                 cells.append(str(v))
         out.append("| " + " | ".join(cells) + " |")

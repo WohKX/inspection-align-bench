@@ -1,0 +1,27 @@
+method,part,kind,correct_poses,poses_of_kind,median_score_correct,median_score_kind,auroc
+LightGlue on DISK,PCB,near miss,26,49,101.5,135.0,0.3131868131868132
+LightGlue on DISK,PCB,turned,26,6,101.5,99.0,0.4326923076923077
+LightGlue on DISK,PCB,shifted,26,5,101.5,133.0,0.23846153846153847
+LightGlue on DISK,PCB,turned and shifted,26,34,101.5,140.5,0.2754524886877828
+LightGlue on DISK,Metal nut,near miss,10,10,55.0,52.5,0.66
+LightGlue on DISK,Metal nut,turned,10,92,55.0,36.5,0.8614130434782609
+LightGlue on DISK,Metal nut,turned and shifted,10,8,55.0,33.5,0.9625
+LightGlue on DISK,Fryum,near miss,37,36,101.0,253.0,0.2822822822822823
+LightGlue on DISK,Fryum,turned,37,9,101.0,329.0,0.2807807807807808
+LightGlue on DISK,Fryum,shifted,37,6,101.0,177.0,0.3783783783783784
+LightGlue on DISK,Fryum,turned and shifted,37,32,101.0,110.5,0.5021114864864865
+LightGlue on SIFT,PCB,near miss,101,16,299.0,300.5,0.4885519801980198
+LightGlue on SIFT,PCB,turned and shifted,101,3,299.0,212.0,0.764026402640264
+LightGlue on SIFT,Metal nut,near miss,35,18,42.0,30.5,0.6253968253968254
+LightGlue on SIFT,Metal nut,turned,35,18,42.0,10.5,0.8904761904761904
+LightGlue on SIFT,Metal nut,turned and shifted,35,27,42.0,9.0,0.8783068783068783
+LightGlue on SIFT,Screw,near miss,8,20,103.0,39.0,0.584375
+LightGlue on SIFT,Screw,shifted,8,9,103.0,156.0,0.3541666666666667
+LightGlue on SIFT,Screw,turned and shifted,8,19,103.0,12.0,0.8223684210526315
+LightGlue on SIFT,Fryum,near miss,72,25,35.5,36.0,0.5483333333333333
+LightGlue on SIFT,Fryum,turned,72,6,35.5,20.5,0.7372685185185185
+LightGlue on SIFT,Fryum,turned and shifted,72,10,35.5,9.0,0.9229166666666667
+SIFT + RANSAC,Screw,near miss,6,15,11.0,11.0,0.5555555555555556
+SIFT + RANSAC,Screw,shifted,6,4,11.0,8.5,0.75
+SIFT + RANSAC,Screw,turned and shifted,6,21,11.0,7.0,0.8015873015873016
+SIFT + RANSAC,Fryum,turned and shifted,56,13,7.0,6.0,0.6476648351648352

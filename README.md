@@ -23,6 +23,16 @@ two public datasets, hand-clicked ground truth, one command per part.
 
 ![After calibrating the thresholds](report/fig1b_correct_calibrated.png)
 
+### After the freeze
+
+* [`analysis/error_anatomy/REPORT.md`](analysis/error_anatomy/REPORT.md): how wrong the accepted wrong poses are. The headline
+  under stress tests (intervals over test images, one golden at a time, other tolerances), whether another method solved the
+  same pair, the tolerance relative to each part's size, the split of every wrong pose into near miss, turned and shifted,
+  and whether the method's own score can see each kind. Rebuild: `python analysis/error_anatomy.py` (PROTOCOL.md, section 12).
+* [`FOLLOWUP.md`](FOLLOWUP.md): the next experiment (a refinement step and an independent check on the existing poses),
+  written down before it is run.
+* From 0.10.0 every number shown is rounded half up (26.5 -> 27); this moved 14 cells of `report/REPORT.md` by one point.
+
 ## What is measured
 
 * **Outcome of every attempt**: correct, silent wrong (a wrong pose the method accepted), right pose rejected, refused, no pose.

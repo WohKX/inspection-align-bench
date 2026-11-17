@@ -478,6 +478,38 @@ def test_report_renders():
         assert "SIFT + RANSAC + rotation search" in open(os.path.join(out, "REPORT.md"), encoding="utf-8").read()
 
 
+def test_numbers_are_shown_rounded_half_up():
+    assert [GS.half_up(v) for v in (26.5, 64.5, 13.5, 57.5, 0.5, 1.5, 2.5)] == ["27", "65", "14", "58", "1", "2", "3"]
+    assert GS.half_up(100 * 69 / 120) == "58"                       # 57.4999...: floating point must not decide
+    assert GS.half_up(-0.4) == "0" and GS.half_up(0.125, 2) == "0.13" and GS.half_up(float("nan")) == ""
+    assert GS.md_table(pd.DataFrame({"x": [26.5]}), "{:.0f}").splitlines()[-1] == "| 27 |"
+
+
+def test_error_split_into_centre_shift_and_turn_is_exact():
+    """error_anatomy splits the landmark error: rms^2 = centre shift^2 + turn^2 + floor_rms^2 (least-squares residuals are
+    orthogonal to any similarity motion). Checked on noisy points and a pose that is both turned and shifted."""
+    rng = np.random.default_rng(5)
+    tpl = rng.uniform(100, 500, (6, 2))
+    P = np.array([[np.cos(0.3), -np.sin(0.3), 40.0], [np.sin(0.3), np.cos(0.3), -25.0], [0, 0, 1]])  # golden -> test
+    live = G.apply(P, tpl) + rng.normal(0, 2.0, (6, 2))                                             # clicks with scatter
+    gt = A.GroundTruth(tpl, live, [f"p{i}" for i in range(6)], [])
+    S, diag = E.gt_diagnostics(gt)
+    th, s, t = np.radians(4.0), 1.01, np.array([9.0, -5.0])          # a wrong pose: S followed by a turn, scale and shift
+    c = tpl.mean(0)
+    Wm = np.eye(3)
+    Wm[:2, :2] = s * np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+    Wm[:2, 2] = c - Wm[:2, :2] @ c + t
+    M = Wm @ S
+    err, _ = E.errors(M, gt, S, diag["gt_floor_mean_px"])
+    turn = np.sqrt(err["err_rms_px"] ** 2 - err["err_centroid_px"] ** 2 - diag["gt_sim_rms_px"] ** 2)
+    est = G.apply(Wm, G.apply(S, live))
+    shift = np.hypot(*(est.mean(0) - G.apply(S, live).mean(0)))
+    q = G.apply(S, live) - G.apply(S, live).mean(0)
+    expect_turn = abs(s * np.exp(1j * th) - 1) * np.sqrt((np.hypot(*q.T) ** 2).mean())
+    assert abs(err["err_centroid_px"] - shift) < 1e-6, (err["err_centroid_px"], shift)
+    assert abs(turn - expect_turn) < 1e-6, (turn, expect_turn)
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 
 if __name__ == "__main__":

@@ -1,0 +1,26 @@
+method,part,picked_on_calibration,silent_wrong_all_goldens,silent_wrong_picked,best_golden,worst_golden
+Phase correlation,PCB,0001,30.0,27.500000000000004,27.500000000000004,32.5
+Phase correlation,Metal nut,002,28.333333333333332,20.0,20.0,35.0
+Phase correlation,Screw,000,0.0,0.0,0.0,0.0
+Phase correlation,Chewing gum,001,3.3333333333333335,7.5,0.0,7.5
+Phase correlation,Fryum,001,0.0,0.0,0.0,0.0
+SIFT + RANSAC,PCB,0000,0.0,0.0,0.0,0.0
+SIFT + RANSAC,Metal nut,000,0.8333333333333334,0.0,0.0,2.5
+SIFT + RANSAC,Screw,000,33.33333333333333,37.5,22.5,40.0
+SIFT + RANSAC,Chewing gum,001,5.833333333333333,10.0,2.5,10.0
+SIFT + RANSAC,Fryum,001,12.5,15.0,7.5,15.0
+LightGlue on DISK,PCB,0001,78.33333333333333,72.5,72.5,85.0
+LightGlue on DISK,Metal nut,000,91.66666666666666,92.5,90.0,92.5
+LightGlue on DISK,Screw,002,55.00000000000001,25.0,25.0,72.5
+LightGlue on DISK,Chewing gum,001,35.0,45.0,22.5,45.0
+LightGlue on DISK,Fryum,001,69.16666666666667,77.5,62.5,77.5
+LightGlue on SIFT,PCB,0000,15.833333333333332,10.0,7.5,30.0
+LightGlue on SIFT,Metal nut,001,52.5,50.0,50.0,55.00000000000001
+LightGlue on SIFT,Screw,000,40.0,30.0,30.0,47.5
+LightGlue on SIFT,Chewing gum,001,15.833333333333332,15.0,12.5,20.0
+LightGlue on SIFT,Fryum,000,34.166666666666664,32.5,32.5,35.0
+Contour matching,PCB,0000,0.0,0.0,0.0,0.0
+Contour matching,Metal nut,000,0.0,0.0,0.0,0.0
+Contour matching,Screw,000,1.6666666666666667,5.0,0.0,5.0
+Contour matching,Chewing gum,000,0.0,0.0,0.0,0.0
+Contour matching,Fryum,002,0.0,0.0,0.0,0.0

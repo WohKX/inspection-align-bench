@@ -6,12 +6,12 @@ Parts: PCB, Metal nut, Screw, Chewing gum, Fryum. Pairs per part: PCB 120, Metal
 
 | method | PCB | Metal nut | Screw | Chewing gum | Fryum |
 |---|---|---|---|---|---|
-| Phase correlation | 57 | 2 | 0 | 1 | 3 |
+| Phase correlation | 58 | 2 | 0 | 1 | 3 |
 | SIFT + RANSAC | 100 | 8 | 5 | 0 | 47 |
 | LightGlue (DISK) | 22 | 8 | 0 | 0 | 31 |
 | LightGlue (SIFT) | 84 | 29 | 7 | 0 | 60 |
 | Contour shape match | 0 | 0 | 3 | 100 | 3 |
-| Phase correlation + rotation search | 57 | 9 | 0 | 1 | 18 |
+| Phase correlation + rotation search | 58 | 9 | 0 | 1 | 18 |
 | SIFT + RANSAC + rotation search | 100 | 13 | 6 | 0 | 57 |
 | LightGlue (DISK) + rotation search | 11 | 14 | 7 | 0 | 30 |
 | LightGlue (SIFT) + rotation search | 87 | 38 | 11 | 1 | 73 |
@@ -28,7 +28,7 @@ Parts: PCB, Metal nut, Screw, Chewing gum, Fryum. Pairs per part: PCB 120, Metal
 | Phase correlation + rotation search | 53 | 0 | 0 | 0 | 14 |
 | SIFT + RANSAC + rotation search | 96 | 8 | 0 | 0 | 3 |
 | LightGlue (DISK) + rotation search | 0 | 1 | 0 | 0 | 1 |
-| LightGlue (SIFT) + rotation search | 6 | 0 | 2 | 0 | 13 |
+| LightGlue (SIFT) + rotation search | 6 | 0 | 3 | 0 | 13 |
 
 ## Calibrated thresholds
 
@@ -87,12 +87,12 @@ Fitted on held-out images (inspalign/calibrate.py). accepted: calibration pairs 
 | method | PCB | Metal nut | Screw | Chewing gum | Fryum |
 |---|---|---|---|---|---|
 | Phase correlation | 30 | 28 | 0 | 3 | 0 |
-| SIFT + RANSAC | 0 | 1 | 33 | 6 | 12 |
+| SIFT + RANSAC | 0 | 1 | 33 | 6 | 13 |
 | LightGlue (DISK) | 78 | 92 | 55 | 35 | 69 |
-| LightGlue (SIFT) | 16 | 52 | 40 | 16 | 34 |
+| LightGlue (SIFT) | 16 | 53 | 40 | 16 | 34 |
 | Contour shape match | 0 | 0 | 2 | 0 | 0 |
 | Phase correlation + rotation search | 31 | 47 | 19 | 3 | 1 |
-| SIFT + RANSAC + rotation search | 0 | 2 | 48 | 10 | 21 |
+| SIFT + RANSAC + rotation search | 0 | 3 | 48 | 10 | 21 |
 | LightGlue (DISK) + rotation search | 89 | 86 | 90 | 39 | 70 |
 | LightGlue (SIFT) + rotation search | 13 | 60 | 89 | 21 | 27 |
 
@@ -129,14 +129,14 @@ Fitted on held-out images (inspalign/calibrate.py). accepted: calibration pairs 
 | method | k | best_possible | own_pick_correct | own_pick_silent_wrong |
 |---|---|---|---|---|
 | Phase correlation | 1 | 13 | 13 | 14 |
-| Phase correlation | 2 | 16 | 15 | 20 |
-| Phase correlation | 3 | 18 | 18 | 20 |
+| Phase correlation | 2 | 16 | 15 | 21 |
+| Phase correlation | 3 | 19 | 18 | 21 |
 | SIFT + RANSAC | 1 | 33 | 33 | 10 |
-| SIFT + RANSAC | 2 | 38 | 38 | 21 |
-| SIFT + RANSAC | 3 | 42 | 40 | 22 |
-| LightGlue (DISK) | 1 | 14 | 14 | 64 |
-| LightGlue (DISK) | 2 | 21 | 10 | 80 |
-| LightGlue (DISK) | 3 | 26 | 10 | 83 |
+| SIFT + RANSAC | 2 | 39 | 38 | 21 |
+| SIFT + RANSAC | 3 | 42 | 41 | 22 |
+| LightGlue (DISK) | 1 | 14 | 14 | 65 |
+| LightGlue (DISK) | 2 | 21 | 11 | 80 |
+| LightGlue (DISK) | 3 | 27 | 10 | 83 |
 | LightGlue (SIFT) | 1 | 39 | 39 | 28 |
 | LightGlue (SIFT) | 2 | 49 | 42 | 40 |
 | LightGlue (SIFT) | 3 | 53 | 43 | 43 |
