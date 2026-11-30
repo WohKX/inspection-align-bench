@@ -15,5 +15,5 @@ Licences by folder:
   report/examples/: CC BY 4.0. Made from VisA images.
   The rest of report/ (figures, REPORT.md, carousel.pdf): CC BY-NC-SA 4.0, because it includes numbers computed on
     MVTec AD.
-  analysis/error_anatomy/ and analysis/overlay_check.csv: CC BY-NC-SA 4.0, for the same reason.
+  analysis/error_anatomy/, analysis/overlay_check.csv and repair/: CC BY-NC-SA 4.0, for the same reason.
 No MVTec AD image, and no picture made from one, is included anywhere in this repository.

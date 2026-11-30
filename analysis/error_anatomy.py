@@ -44,7 +44,7 @@ LABEL = {"pcb": "PCB", "metal_nut": "Metal nut", "screw": "Screw", "chewing_gum"
 BASE = ["phase_correlation", "sift_ransac", "lightglue_disk", "lightglue_sift", "contour_shape_match"]
 NAME = {"phase_correlation": "Phase correlation", "sift_ransac": "SIFT + RANSAC", "lightglue_disk": "LightGlue on DISK",
         "lightglue_sift": "LightGlue on SIFT", "contour_shape_match": "Contour matching"}
-KINDS = ["near miss", "turned", "shifted", "turned and shifted", "spread"]
+KINDS = GS.ANATOMY_KINDS
 BANDS = [(1, 2), (2, 4), (4, 10), (10, 20), (20, np.inf)]
 N_BOOT, SEED = 4000, 0
 CAUSES = ["repeated_feature", "background", "end_for_end", "partial", "near", "unclear", "other"]
@@ -84,35 +84,18 @@ def load(root, suffix=""):
         out.append(r)
     R = pd.concat(out, ignore_index=True)
     R = R[R.method != "identity"].copy()
-    R["k"] = R.err_mean_px / R.tau_px                                    # error in units of the part's tolerance
     R["acc"] = R.success_b & R.has_pose
-    R["right"] = R.has_pose & (R.k <= 1)
-    R["sw"] = R.acc & (R.k > 1)                                          # silent wrong
-    R["correct"] = R.acc & (R.k <= 1)
-    R["shift_k"] = R.err_centroid_px / R.tau_px
-    R["turn_k"] = np.sqrt(np.maximum(R.err_rms_px ** 2 - R.err_centroid_px ** 2 - R.gt_sim_rms_px ** 2, 0)) / R.tau_px
-    R["kind"] = kind_of(R)
+    k = R.err_mean_px / R.tau_px                                         # error in units of the part's tolerance
+    R["right"] = R.has_pose & (k <= 1)
+    R["sw"] = R.acc & (k > 1)                                            # silent wrong
+    R["correct"] = R.acc & (k <= 1)
+    R = GS.anatomy(R, R.gt_sim_rms_px)                                  # k, shift_k, turn_k, kind (PROTOCOL.md, section 12)
     return R
-
-
-def kind_of(d):
-    return np.select([d.k <= 1, d.k <= 2, (d.shift_k > 1) & (d.turn_k > 1), d.shift_k > 1, d.turn_k > 1],
-                     ["correct", "near miss", "turned and shifted", "shifted", "turned"], "spread")
 
 
 def boot_ci(df, event, n=N_BOOT, seed=SEED):
     """95% interval of the share of pairs with `event`, resampling test images within each part (the unit, PROTOCOL 2)."""
-    rng = np.random.default_rng(seed)
-    counts = df.assign(e=event).groupby(["part", "test"]).e.agg(["sum", "size"])
-    tot = np.zeros(n)
-    den = np.zeros(n)
-    for _, g in counts.groupby(level="part"):
-        s, z = g["sum"].to_numpy(float), g["size"].to_numpy(float)
-        idx = rng.integers(0, len(g), size=(n, len(g)))
-        tot += s[idx].sum(1)
-        den += z[idx].sum(1)
-    v = 100 * tot / den
-    return float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))
+    return GS.boot_ci(df, event, n, seed)
 
 
 def radius_from_errors(R):
