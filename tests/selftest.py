@@ -527,6 +527,21 @@ def test_shape_model_refines_near_poses_only():
     assert sm.refine(None, 12)[3] == "no pose" and np.isnan(sm.score(None))
 
 
+def test_collapsed_poses_are_rejected_not_crashed():
+    """SIFT + RANSAC sometimes returns a pose whose 2x2 part is zero (every test pixel -> one golden point). It has no inverse:
+    repair A leaves it as it was and check B gives it no score (so B rejects it), for exactly and nearly zero alike."""
+    from inspalign.methods.contour import ContourShapeMatch, collapsed
+    live, P = render(SRC, rot=12, tx=14, ty=-6)
+    sm = ContourShapeMatch().shape_model(live, SRC, MASK)
+    exact = np.array([[0.0, 0.0, 86.9], [0.0, 0.0, 445.2], [0.0, 0.0, 1.0]])
+    nearly = np.array([[-1e-20, -1e-20, 86.9], [1e-20, -1e-20, 445.2], [0.0, 0.0, 1.0]])   # det about 1e-40: inverts, means nothing
+    for M in (exact, nearly):
+        assert collapsed(M) and np.isnan(sm.score(M))
+        Mr, s, n, status = sm.refine(M, reach_px=12)
+        assert Mr is None and np.isnan(s) and status == "collapsed pose", status
+    assert not collapsed(np.linalg.inv(P)) and not collapsed(np.diag([0.01, 0.01, 1.0]))     # tiny but real scale is a pose
+
+
 def test_calibration_rule_threshold():
     s, r = np.array([0.9, 0.8, 0.7, 0.6, 0.5]), np.array([True, True, True, False, False])
     assert GS.max_risk_threshold(s, r, 0.05) == 0.7                  # the lowest threshold with no wrong pose accepted

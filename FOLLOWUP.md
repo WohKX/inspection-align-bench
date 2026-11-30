@@ -34,8 +34,8 @@ On the poses already in the published result files, with no method re-run:
   near misses, not more. On a synthetic part (self-test), a nominal reach of 12 px corrected starting poses up to 20 px off
   and none 30 px off: the effective reach is about 2 x tau to 4 x tau.
 * A only moves the pose. It does not change the method's accept or reject decision. A keeps the refined pose only when its
-  edge score (B's score) is at least that of the starting pose; otherwise, and when A cannot run (too few edge points), the
-  pose stays as it was, and the report counts it.
+  edge score (B's score) is at least that of the starting pose; otherwise, and when A cannot run (too few edge points, or a
+  collapsed pose: see section 4), the pose stays as it was, and the report counts it.
 
 ## 4. Repair B: an independent check
 
@@ -47,6 +47,11 @@ On the poses already in the published result files, with no method re-run:
   PROTOCOL.md, section 9). Contour matching's own poses are left out of the fit, because they were chosen by this score. If no
   threshold meets the rule, B rejects every pose on that part, and the report says so.
 * Decision: accepted = the method accepts AND B passes.
+* A pose B cannot score fails B, and is left out of the threshold fit: no pose, a golden whose edge model cannot be built, or
+  a collapsed pose. Collapsed = the absolute determinant of the pose matrix (scaled to m22 = 1) is below 1e-9, so it maps the
+  whole test image onto a point or a line and has no inverse to score with. SIFT + RANSAC returns such poses (2x2 part zero);
+  in the published calibration runs: 18 of the 1,350 poses (metal nut 2, screw 8, chewing gum 1, fryum 7), all hundreds of
+  pixels wrong. The next smallest determinant in any published run is 1.8e-5.
 
 ## 5. Arms
 
@@ -122,4 +127,6 @@ python -m inspalign.repair report --test repair/pcb repair/metal_nut repair/scre
 
 ## 10. Changes before the run
 
-(none yet)
+* 2026-11-30 (0.11.1): collapsed poses (section 4). Scoring the calibration images stopped on metal nut, screw and fryum
+  ("Singular matrix"): A and B invert the pose, and a collapsed one has no inverse. They now fail B and stay unchanged under
+  A, as poses without a score already did. Found while scoring calibration images; no test image had been scored.

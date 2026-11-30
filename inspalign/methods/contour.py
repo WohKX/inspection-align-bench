@@ -405,6 +405,18 @@ class ContourShapeMatch(Method):
 # ---------------------------------------------------------------------------------------------------------------------------
 # poses from other methods: the edge score of a pose, and a refinement of it (FOLLOWUP.md, repairs A and B)
 
+COLLAPSE_DET = 1e-9     # |det| of a pose (scaled to m22 = 1) below this: it maps the whole test image onto a point or a line
+
+
+def collapsed(M):
+    """True for a pose that cannot be scored or refined: not finite, or collapsed (SIFT + RANSAC returns some whose 2x2 part
+    is zero, mapping every test pixel to one golden point). Such a pose has no inverse, so it has no edge score."""
+    M = np.asarray(M, float)
+    if M.shape != (3, 3) or not np.all(np.isfinite(M)) or abs(M[2, 2]) < 1e-12:
+        return True
+    return not abs(np.linalg.det(M / M[2, 2])) >= COLLAPSE_DET
+
+
 def _to_params(M_live2tpl, ref0):
     """live -> template matrix -> template -> live similarity (a, b, cx, cy) about the template reference point."""
     T = np.linalg.inv(np.asarray(M_live2tpl, float))
@@ -432,7 +444,8 @@ class ShapeModel:
                         which the +/-2 px windows of every level down to full resolution add up to `reach` pixels (capped
                         at the top level), so A can move a pose by about `reach`, not much more. Returns (M, score, n_edge_points_used, status).
 
-    Poses are live -> template matrices in the pixels of the images given here."""
+    Poses are live -> template matrices in the pixels of the images given here. A collapsed pose (see `collapsed`) gets no
+    score (NaN, so check B rejects it) and is not refined (status "collapsed pose", the pose stays as it was)."""
 
     def __init__(self, method, live_bgr, template_bgr, template_mask):
         self.m = method
@@ -446,7 +459,7 @@ class ShapeModel:
         return not self.reason
 
     def score(self, M):
-        if not self.ok or M is None or not np.all(np.isfinite(M)):
+        if not self.ok or M is None or collapsed(M):
             return float("nan")
         a, b, cx, cy = _to_params(M, self.ref0)
         return _score_exact(self.levels[0], a, b, cx, cy, self.m.polarity)
@@ -456,6 +469,8 @@ class ShapeModel:
             return None, float("nan"), 0, self.reason
         if M is None or not np.all(np.isfinite(M)):
             return None, float("nan"), 0, "no pose"
+        if collapsed(M):
+            return None, float("nan"), 0, "collapsed pose"
         a, b, cx, cy = _to_params(M, self.ref0)
         top = len(self.levels) - 1
         # the +/-2 px windows of levels l0 .. 0 add up to 2 * (2^(l0+1) - 1) full-resolution pixels: the smallest l0 that covers
@@ -484,5 +499,7 @@ class ShapeModel:
             _, th, s, cx_l, cy_l = best
         a, b = s * np.cos(np.radians(th)), s * np.sin(np.radians(th))
         a, b, cx, cy, n_used = _refine_lsq(self.levels[0], a, b, cx_l, cy_l, self.m.polarity, self.m.min_contrast)
+        if not (np.all(np.isfinite([a, b, cx, cy])) and np.hypot(a, b) > 1e-6):
+            return None, float("nan"), n_used, "refinement collapsed"
         score = _score_exact(self.levels[0], a, b, cx, cy, self.m.polarity)
         return _from_params(a, b, cx, cy, self.ref0), score, n_used, "refined"
