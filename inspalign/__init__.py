@@ -3,4 +3,4 @@
 One run per part = `python evaluate.py --config configs/parts/<part>.yaml` -> results.csv, points.csv, pairs.csv, run.log,
 summary/. Calibration (calibrate.py) and the cross-part report (report.py) are computed from those files.
 """
-__version__ = "0.10.0"
+__version__ = "0.11.1"

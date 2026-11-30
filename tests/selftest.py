@@ -510,6 +510,79 @@ def test_error_split_into_centre_shift_and_turn_is_exact():
     assert abs(turn - expect_turn) < 1e-6, (turn, expect_turn)
 
 
+def test_shape_model_refines_near_poses_only():
+    """Repair A (FOLLOWUP.md): the contour refinement started from another method's pose repairs a pose that is close and
+    leaves one that is far; check B scores the right pose far above the far one."""
+    from inspalign.methods.contour import ContourShapeMatch
+    live, P = render(SRC, rot=12, tx=14, ty=-6)
+    Mt = np.linalg.inv(P)
+    sm = ContourShapeMatch().shape_model(live, SRC, MASK)
+    assert sm.ok and sm.score(Mt) > 0.9
+    near = G.translation(6, 0) @ G.rotation_about(1.0, ((SRC.shape[1] - 1) / 2, (SRC.shape[0] - 1) / 2)) @ Mt
+    M1, s1, n, status = sm.refine(near, reach_px=12)
+    assert status == "refined" and pose_error(M1, P) < 0.5 and s1 > 0.9, (pose_error(M1, P), s1)
+    far = G.translation(60, 0) @ Mt
+    M2, s2, _, _ = sm.refine(far, reach_px=12)
+    assert pose_error(M2, P) > 20 and sm.score(far) < 0.3, pose_error(M2, P)
+    assert sm.refine(None, 12)[3] == "no pose" and np.isnan(sm.score(None))
+
+
+def test_collapsed_poses_are_rejected_not_crashed():
+    """SIFT + RANSAC sometimes returns a pose whose 2x2 part is zero (every test pixel -> one golden point). It has no inverse:
+    repair A leaves it as it was and check B gives it no score (so B rejects it), for exactly and nearly zero alike."""
+    from inspalign.methods.contour import ContourShapeMatch, collapsed
+    live, P = render(SRC, rot=12, tx=14, ty=-6)
+    sm = ContourShapeMatch().shape_model(live, SRC, MASK)
+    exact = np.array([[0.0, 0.0, 86.9], [0.0, 0.0, 445.2], [0.0, 0.0, 1.0]])
+    nearly = np.array([[-1e-20, -1e-20, 86.9], [1e-20, -1e-20, 445.2], [0.0, 0.0, 1.0]])   # det about 1e-40: inverts, means nothing
+    for M in (exact, nearly):
+        assert collapsed(M) and np.isnan(sm.score(M))
+        Mr, s, n, status = sm.refine(M, reach_px=12)
+        assert Mr is None and np.isnan(s) and status == "collapsed pose", status
+    assert not collapsed(np.linalg.inv(P)) and not collapsed(np.diag([0.01, 0.01, 1.0]))     # tiny but real scale is a pose
+
+
+def test_calibration_rule_threshold():
+    s, r = np.array([0.9, 0.8, 0.7, 0.6, 0.5]), np.array([True, True, True, False, False])
+    assert GS.max_risk_threshold(s, r, 0.05) == 0.7                  # the lowest threshold with no wrong pose accepted
+    assert GS.max_risk_threshold(s, r, 0.34) == 0.6                  # 0.6: 1 wrong of 4 accepted (25%); 0.5 would be 2 of 5 (40%)
+    assert GS.max_risk_threshold(s, np.zeros(5, bool), 0.05) is None   # nothing can be accepted safely
+
+
+def test_repair_pipeline_on_demo():
+    """score -> pilot -> report on the synthetic demo; the test-image guard refuses a plan that is a draft."""
+    import make_demo
+    from inspalign import repair as R
+    with tempfile.TemporaryDirectory() as tmp:
+        root, run, rep = os.path.join(tmp, "demo"), os.path.join(tmp, "run"), os.path.join(tmp, "rep")
+        make_demo.build_landmarks(root)
+        r = _evaluate(["--data", root, "--out", run, "--methods", "identity,phase_correlation,sift_ransac,contour_shape_match",
+                       "--overlays", "none", "--quiet"])
+        assert r.returncode == 0, r.stderr
+        r = subprocess.run([sys.executable, "-m", "inspalign.repair", "score", "--data", root, "--run", run, "--out", rep,
+                            "--set", "calib", "--part", "demo"], cwd=ROOT, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        d = pd.read_csv(os.path.join(rep, "repair.csv"))
+        assert len(d) == 33 and set(d.method) == {"phase_correlation", "sift_ransac", "contour_shape_match"}
+        ph = d[(d.method == "phase_correlation") & (d.err_pub > 5) & (d.err_pub < 15)]
+        assert len(ph) and (ph.err_ref < 1).all(), ph[["pair_id", "err_pub", "err_ref"]]           # a near miss repaired
+        assert (d[d.err_pub > 50].err_ref > 20).all()                                                # far poses stay far
+        sift = d[d.method == "sift_ransac"]
+        assert (sift.err_ref < 1).all() and (sift.check_ref > 0.9).all()                             # correct poses kept
+        j = R.pilot([rep], os.path.join(tmp, "pilot"))
+        assert list(j.prediction) == [f"P{i}" for i in range(1, 8)]
+        j = R.report([rep], [rep], os.path.join(tmp, "report"), check_plan=False)
+        assert os.path.exists(os.path.join(tmp, "report", "REPORT.md")) and len(j) == 7
+        plan = os.path.join(tmp, "PLAN.md")
+        with open(plan, "w") as f:
+            f.write("Status: DRAFT\n\n```yaml\nP1: {min_repaired: 80}\nP4: {min_rejected_share: 0.8, draft: true}\n```\n")
+        try:
+            R.require_committed_plan(plan)
+            raise AssertionError("a draft plan must be refused")
+        except SystemExit as e:
+            assert "DRAFT" in str(e) and "P4" in str(e)
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 
 if __name__ == "__main__":
