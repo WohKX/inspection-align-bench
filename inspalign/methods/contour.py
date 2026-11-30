@@ -263,8 +263,9 @@ class ContourShapeMatch(Method):
             rp.append(cv2.resize(rf, (tp[-1].shape[1], tp[-1].shape[0]), interpolation=cv2.INTER_AREA) > 0.01)
         return tp, lp, rp
 
-    # -- main ------------------------------------------------------------------------------------------------------------
-    def align(self, live_bgr, template_bgr, template_mask):
+    # -- setup shared by align() and ShapeModel -------------------------------------------------------------------------
+    def _prepare(self, live_bgr, template_bgr, template_mask):
+        """Grey, blurred images -> (levels, ref0, steps, W) or a reason string when the template has too few edge points."""
         tpl = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) if template_bgr.ndim == 3 else template_bgr.astype(np.float32)
         live = cv2.cvtColor(live_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) if live_bgr.ndim == 3 else live_bgr.astype(np.float32)
         if self.blur_sigma > 0:
@@ -281,14 +282,27 @@ class ContourShapeMatch(Method):
             n_max = self.top_max_points if l == top else self.max_model_points
             levels.append(_Level(tp[l], lp[l], rp[l], ref_l, self.min_contrast, self.rel_contrast, n_max))
         if levels[top].n < 8 or levels[0].n < 12:
-            return Result(False, None, reason=f"the template has too few edge points ({levels[0].n} at full resolution, "
-                                              f"{levels[top].n} on the top level)")
-
-        s_lo, s_hi = 1.0 / (1.0 + self.max_scale_deviation), 1.0 / max(1.0 - self.max_scale_deviation, 1e-3)   # template->live
+            return (f"the template has too few edge points ({levels[0].n} at full resolution, "
+                    f"{levels[top].n} on the top level)")
         steps = []
         for lv in levels:
             r = max(lv.radius, 4.0)
             steps.append((float(np.clip(np.degrees(1.0 / r), 0.02, 6.0)), float(np.clip(1.0 / r, 0.002, 0.06))))
+        return levels, ref0, steps, W
+
+    def shape_model(self, live_bgr, template_bgr, template_mask):
+        """A ShapeModel of this golden and test image, for scoring and refining poses that came from any method."""
+        return ShapeModel(self, live_bgr, template_bgr, template_mask)
+
+    # -- main ------------------------------------------------------------------------------------------------------------
+    def align(self, live_bgr, template_bgr, template_mask):
+        prep = self._prepare(live_bgr, template_bgr, template_mask)
+        if isinstance(prep, str):
+            return Result(False, None, reason=prep)
+        levels, ref0, steps, W = prep
+        top = len(levels) - 1
+
+        s_lo, s_hi = 1.0 / (1.0 + self.max_scale_deviation), 1.0 / max(1.0 - self.max_scale_deviation, 1e-3)   # template->live
 
         # 1) exhaustive search on the top level --------------------------------------------------------------------------
         L = levels[top]
@@ -386,3 +400,89 @@ class ContourShapeMatch(Method):
             reasons.insert(0, f"edge score {best_score:.2f} below {self.min_score}")
         ok = checks_ok and best_score >= self.min_score
         return Result(ok, M, best_score, n_good=L0.n, n_inl=n_used, reason="; ".join(reasons), checks_ok=checks_ok)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# poses from other methods: the edge score of a pose, and a refinement of it (FOLLOWUP.md, repairs A and B)
+
+def _to_params(M_live2tpl, ref0):
+    """live -> template matrix -> template -> live similarity (a, b, cx, cy) about the template reference point."""
+    T = np.linalg.inv(np.asarray(M_live2tpl, float))
+    a = 0.5 * (T[0, 0] + T[1, 1])                       # the similarity part, should a matrix carry a little shear
+    b = 0.5 * (T[1, 0] - T[0, 1])
+    A = np.array([[a, -b], [b, a]])
+    c = T[:2, 2] + A @ np.asarray(ref0, float)
+    return float(a), float(b), float(c[0]), float(c[1])
+
+
+def _from_params(a, b, cx, cy, ref0):
+    A = np.array([[a, -b], [b, a]])
+    T = np.eye(3)
+    T[:2, :2] = A
+    T[:2, 2] = np.array([cx, cy]) - A @ np.asarray(ref0, float)
+    return np.linalg.inv(T)
+
+
+class ShapeModel:
+    """The contour method's model of one golden, its pyramid of the test image, and two operations on a given pose:
+
+    score(M)            the edge-direction agreement (0..1) of the pose at full resolution -- repair B, the independent check
+    refine(M, reach)    the contour method's own tracking down the pyramid and sub-pixel least-squares fit, started from M
+                        instead of from its exhaustive search -- repair A. Tracking starts on the lowest pyramid level from
+                        which the +/-2 px windows of every level down to full resolution add up to `reach` pixels (capped
+                        at the top level), so A can move a pose by about `reach`, not much more. Returns (M, score, n_edge_points_used, status).
+
+    Poses are live -> template matrices in the pixels of the images given here."""
+
+    def __init__(self, method, live_bgr, template_bgr, template_mask):
+        self.m = method
+        prep = method._prepare(live_bgr, template_bgr, template_mask)
+        self.reason = prep if isinstance(prep, str) else ""
+        if not self.reason:
+            self.levels, self.ref0, self.steps, self.W = prep
+
+    @property
+    def ok(self):
+        return not self.reason
+
+    def score(self, M):
+        if not self.ok or M is None or not np.all(np.isfinite(M)):
+            return float("nan")
+        a, b, cx, cy = _to_params(M, self.ref0)
+        return _score_exact(self.levels[0], a, b, cx, cy, self.m.polarity)
+
+    def refine(self, M, reach_px):
+        if not self.ok:
+            return None, float("nan"), 0, self.reason
+        if M is None or not np.all(np.isfinite(M)):
+            return None, float("nan"), 0, "no pose"
+        a, b, cx, cy = _to_params(M, self.ref0)
+        top = len(self.levels) - 1
+        # the +/-2 px windows of levels l0 .. 0 add up to 2 * (2^(l0+1) - 1) full-resolution pixels: the smallest l0 that covers
+        # the reach (capped at the top level), so a pose can move about `reach`, not much more
+        l0 = next((l for l in range(top + 1) if 2.0 * (2 ** (l + 1) - 1) >= reach_px), top)
+        th, s = float(np.degrees(np.arctan2(b, a))), float(np.hypot(a, b))
+        cx_l, cy_l = cx / 2 ** l0, cy / 2 ** l0
+        for l in range(l0, -1, -1):
+            lv = self.levels[l]
+            if l < l0:
+                cx_l, cy_l = 2.0 * cx_l, 2.0 * cy_l
+            span_a, span_s = self.steps[l + 1] if l + 1 <= top else (2 * self.steps[l][0], 2 * self.steps[l][1])
+            best = (-1.0, th, s, cx_l, cy_l)
+            ix, iy = int(round(cx_l)), int(round(cy_l))
+            if not (0 <= ix < lv.w and 0 <= iy < lv.h):
+                return M, self.score(M), 0, "pose outside the test image"
+            x0, y0 = max(ix - 2, 0), max(iy - 2, 0)
+            x1, y1 = min(ix + 2, lv.w - 1), min(iy + 2, lv.h - 1)
+            for dth in np.linspace(-span_a, span_a, 5):
+                for ds in np.linspace(-span_s, span_s, 3):
+                    s2 = float(np.clip(s + ds, 0.5, 2.0))
+                    S = _score_window(lv, th + dth, s2, x0, y0, x1 - x0 + 1, y1 - y0 + 1, self.m.polarity)
+                    k = int(np.argmax(S))
+                    if S.flat[k] > best[0]:
+                        best = (float(S.flat[k]), th + float(dth), s2, float(x0 + k % S.shape[1]), float(y0 + k // S.shape[1]))
+            _, th, s, cx_l, cy_l = best
+        a, b = s * np.cos(np.radians(th)), s * np.sin(np.radians(th))
+        a, b, cx, cy, n_used = _refine_lsq(self.levels[0], a, b, cx_l, cy_l, self.m.polarity, self.m.min_contrast)
+        score = _score_exact(self.levels[0], a, b, cx, cy, self.m.polarity)
+        return _from_params(a, b, cx, cy, self.ref0), score, n_used, "refined"

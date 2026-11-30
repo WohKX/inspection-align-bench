@@ -110,6 +110,46 @@ def risk_coverage(score, right, n_total):
                              coverage=acc[last] / max(n_total, 1), risk=wrong[last] / acc[last]))
 
 
+def max_risk_threshold(score, right, risk=0.05):
+    """The calibration rule (PROTOCOL.md, section 9): the lowest threshold on `score` at which at most `risk` of the accepted
+    poses are wrong, i.e. the one that accepts the most. None when no threshold achieves it (accept nothing)."""
+    rc = risk_coverage(score, right, len(np.asarray(score)))
+    ok = rc[rc.risk <= risk]
+    return None if ok.empty else float(ok.loc[ok.coverage.idxmax()].threshold)
+
+
+def boot_ci(df, event, n=4000, seed=0):
+    """95% interval (percent) of the share of rows with `event`, resampling test images with all their pairs within each
+    part (the unit of PROTOCOL.md, section 2). df needs the columns `part` and `test`; event is a boolean Series."""
+    rng = np.random.default_rng(seed)
+    counts = df.assign(e=np.asarray(event, bool)).groupby(["part", "test"]).e.agg(["sum", "size"])
+    tot, den = np.zeros(n), np.zeros(n)
+    for _, g in counts.groupby(level="part"):
+        s_, z = g["sum"].to_numpy(float), g["size"].to_numpy(float)
+        idx = rng.integers(0, len(g), size=(n, len(g)))
+        tot += s_[idx].sum(1)
+        den += z[idx].sum(1)
+    v = 100 * tot / den
+    return float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))
+
+
+ANATOMY_KINDS = ["near miss", "turned", "shifted", "turned and shifted", "spread"]
+
+
+def anatomy(res, sim_rms):
+    """The kind of every pose (PROTOCOL.md, section 12): k = error / tau; correct (k <= 1), near miss (k <= 2), or the error
+    at the landmarks split into the shift of their centre and the turn (with scale) about it, each compared with tau.
+    sim_rms: the pair's annotation residual (rms), aligned with res. Returns res with columns k, shift_k, turn_k, kind."""
+    out = res.copy()
+    out["k"] = out.err_mean_px / out.tau_px
+    out["shift_k"] = out.err_centroid_px / out.tau_px
+    out["turn_k"] = np.sqrt(np.maximum(out.err_rms_px ** 2 - out.err_centroid_px ** 2 - np.asarray(sim_rms, float) ** 2, 0)) / out.tau_px
+    out["kind"] = np.select([out.k <= 1, out.k <= 2, (out.shift_k > 1) & (out.turn_k > 1), out.shift_k > 1, out.turn_k > 1],
+                            ["correct", "near miss", "turned and shifted", "shifted", "turned"], "spread")
+    out.loc[out.err_mean_px.isna(), "kind"] = "no pose"
+    return out
+
+
 def own_pick(res, k_goldens, thresholds=None, tau=None):
     """Several goldens per part: for every (method, test image) the method keeps the golden whose attempt has its highest
     decision score (the ground truth plays no part), then accepts or rejects that attempt as usual. k_goldens: how many

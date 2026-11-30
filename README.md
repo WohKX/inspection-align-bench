@@ -30,7 +30,8 @@ two public datasets, hand-clicked ground truth, one command per part.
   same pair, the tolerance relative to each part's size, the split of every wrong pose into near miss, turned and shifted,
   and whether the method's own score can see each kind. Rebuild: `python analysis/error_anatomy.py` (PROTOCOL.md, section 12).
 * [`FOLLOWUP.md`](FOLLOWUP.md): the next experiment (a refinement step and an independent check on the existing poses),
-  written down before it is run.
+  written down before it is run, with its predictions. `python -m inspalign.repair` runs it: `score` (needs the images),
+  `pilot` (calibration images only), `report` (test images, refused until the plan is committed).
 * From 0.10.0 every number shown is rounded half up (26.5 -> 27); this moved 14 cells of `report/REPORT.md` by one point.
 
 ## What is measured
