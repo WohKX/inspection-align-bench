@@ -549,6 +549,24 @@ def test_calibration_rule_threshold():
     assert GS.max_risk_threshold(s, np.zeros(5, bool), 0.05) is None   # nothing can be accepted safely
 
 
+def test_counts_are_judged_as_shares_in_the_pilot():
+    """A count names its test pool (`of`): the report judges the count, the pilot the same share of its smaller pool."""
+    from inspalign import repair as R
+    preds = {"P1": {"min_repaired": 80, "of": 101}, "P6": {"min_rejected_B": 4, "max_rejected_AB": 2, "of": 5},
+             "P8": {"min_spoiled": 3, "of": 14}}
+    v = dict(P1=dict(n=36, value=35), P2=dict(n=0, value=0), P3=dict(n=10, value=0, share=0.0),
+             P4=dict(n=10, value=9, share=0.9), P5=dict(n=10, value=10, share=1.0), P6=dict(n=4, value_B=4, value_AB=1),
+             P7=dict(n=10, silent=0.05, correct=0.4), P8=dict(n=3, value=3))
+    pil = R.judge(v, preds, pilot=True).set_index("prediction")
+    assert pil.loc["P1", "result"] == "held" and "97%" in pil.loc["P1", "measured"] and "79%" in pil.loc["P1", "predicted"]
+    assert pil.loc["P6", "result"] == "held" and pil.loc["P8", "result"] == "held" and pil.loc["P2", "result"] == "-"
+    rep = R.judge(v, preds).set_index("prediction")
+    assert rep.loc["P1", "result"] == "FAILED" and "the plan expected 101" in rep.loc["P1", "measured"]
+    assert rep.loc["P8", "result"] == "held"                       # 3 >= 3, pool 3 of the expected 14 pointed out
+    v["P6"] = dict(n=5, value_B=5, value_AB=3)
+    assert R.judge(v, preds).set_index("prediction").loc["P6", "result"] == "FAILED"     # A then B rejected 3 > 2
+
+
 def test_repair_pipeline_on_demo():
     """score -> pilot -> report on the synthetic demo; the test-image guard refuses a plan that is a draft."""
     import make_demo
@@ -570,9 +588,9 @@ def test_repair_pipeline_on_demo():
         sift = d[d.method == "sift_ransac"]
         assert (sift.err_ref < 1).all() and (sift.check_ref > 0.9).all()                             # correct poses kept
         j = R.pilot([rep], os.path.join(tmp, "pilot"))
-        assert list(j.prediction) == [f"P{i}" for i in range(1, 8)]
+        assert list(j.prediction) == [f"P{i}" for i in range(1, 9)]
         j = R.report([rep], [rep], os.path.join(tmp, "report"), check_plan=False)
-        assert os.path.exists(os.path.join(tmp, "report", "REPORT.md")) and len(j) == 7
+        assert os.path.exists(os.path.join(tmp, "report", "REPORT.md")) and len(j) == 8
         plan = os.path.join(tmp, "PLAN.md")
         with open(plan, "w") as f:
             f.write("Status: DRAFT\n\n```yaml\nP1: {min_repaired: 80}\nP4: {min_rejected_share: 0.8, draft: true}\n```\n")

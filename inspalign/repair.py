@@ -48,6 +48,8 @@ NAME = {"phase_correlation": "Phase correlation", "sift_ransac": "SIFT + RANSAC"
 ARMS = [("published", "as published"), ("A", "A: refine"), ("B", "B: check"), ("AB", "A then B")]
 OUTCOMES = ["correct", "silent_wrong", "lost", "declined"]
 RISK = 0.05
+DEFAULT_BOUNDS = dict(P1=dict(min_repaired=80), P2=dict(max_repaired=2), P6=dict(min_rejected_B=4, max_rejected_AB=2),
+                      P8=dict(min_spoiled=3))                  # used only when a plan leaves a prediction out (FOLLOWUP.md has all)
 
 
 def _r(v, nd=0):
@@ -77,21 +79,21 @@ def require_committed_plan(path=FOLLOWUP):
     if drafts:
         problems.append(f"predictions {', '.join(drafts)} are still marked draft")
     if not preds:
-        problems.append("it has no predictions block")
+        problems.append("there is no predictions block")
     try:
         here = os.path.dirname(os.path.abspath(path))
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", os.path.basename(path)], cwd=here, capture_output=True).returncode == 0
         dirty = subprocess.run(["git", "status", "--porcelain", "--", os.path.basename(path)], cwd=here, capture_output=True,
                                text=True).stdout.strip()
         if not tracked:
-            problems.append("it is not committed")
+            problems.append("the file is not committed")
         elif dirty:
-            problems.append("it has changes that are not committed")
+            problems.append("the file has changes that are not committed")
     except OSError:
         print("warning: git not found; cannot confirm that FOLLOWUP.md is committed", file=sys.stderr)
     if problems:
-        raise SystemExit("refusing to use the test images: FOLLOWUP.md " + "; ".join(problems) +
-                         ". Finish the pilot, set P4-P7, set the status, commit, then run this again.")
+        raise SystemExit("refusing to use the test images: in FOLLOWUP.md, " + "; ".join(problems) +
+                         ". Finish the pilot, set the predictions, set the status, commit, then run this again.")
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -228,46 +230,71 @@ def prediction_values(d):
     near = disk[acc & (disk.k_pub > 1) & (disk.k_pub <= 2)]
     far10 = disk[acc & (disk.k_pub > 10)]
     far4 = disk[acc & (disk.k_pub > 4)]
-    cor4 = d[d.method.isin(MATCHERS) & d.success.astype(bool) & (d.k_pub <= 1)]
-    cor2 = cor4[cor4.method.isin(["sift_ransac", "lightglue_sift"])]
+    cor = d[d.method.isin(MATCHERS) & d.success.astype(bool) & (d.k_pub <= 1)]
+    cor4, screw = cor[cor.part != "screw"], cor[cor.part == "screw"]          # P3 without the screw; the screw is P8
+    cor2 = cor[cor.method.isin(["sift_ransac", "lightglue_sift"])]
     pcb = disk[acc & (disk.part == "pcb") & (disk.kind_pub == "shifted")]
+    share = lambda e: float(e.mean()) if len(e) else np.nan
     return dict(
-        P1=dict(n=len(near), value=int((near.k_ref <= 1).sum()), share=(near.k_ref <= 1).mean() if len(near) else np.nan),
+        P1=dict(n=len(near), value=int((near.k_ref <= 1).sum())),
         P2=dict(n=len(far10), value=int((far10.k_ref <= 1).sum())),
-        P3=dict(n=len(cor4), value=int((cor4.k_ref > 1).sum()), share=(cor4.k_ref > 1).mean() if len(cor4) else np.nan),
-        P4=dict(n=len(far4), value=int((~far4.acc_AB).sum()), share=(~far4.acc_AB).mean() if len(far4) else np.nan),
-        P5=dict(n=len(cor2), value=int(cor2.out_AB.eq("correct").sum()), share=cor2.out_AB.eq("correct").mean() if len(cor2) else np.nan),
-        P6=dict(n=len(pcb), value=int((~pcb.acc_AB).sum())),
-        P7=dict(n=len(disk), silent=disk.out_AB.eq("silent_wrong").mean() if len(disk) else np.nan,
-                correct=disk.out_AB.eq("correct").mean() if len(disk) else np.nan))
+        P3=dict(n=len(cor4), value=int((cor4.k_ref > 1).sum()), share=share(cor4.k_ref > 1)),
+        P4=dict(n=len(far4), value=int((~far4.acc_AB).sum()), share=share(~far4.acc_AB)),
+        P5=dict(n=len(cor2), value=int(cor2.out_AB.eq("correct").sum()), share=share(cor2.out_AB.eq("correct"))),
+        P6=dict(n=len(pcb), value_B=int((~pcb.acc_B).sum()), value_AB=int((~pcb.acc_AB).sum())),
+        P7=dict(n=len(disk), silent=share(disk.out_AB.eq("silent_wrong")), correct=share(disk.out_AB.eq("correct"))),
+        P8=dict(n=len(screw), value=int((screw.k_ref > 1).sum())))
 
 
-def judge(v, preds):
-    """Each prediction: what was predicted, what came out, held or failed."""
+def judge(v, preds, pilot=False):
+    """Each prediction: what was predicted, what came out, held or failed.
+
+    A prediction stated as a count names the size of its pool on the test images (`of` in FOLLOWUP.md). On the test images it
+    is judged as the count, and a pool of another size is pointed out. In the pilot (calibration images, smaller pools) it is
+    judged as the same share: P1's 80 of 101 is 79%, so 29 of 36 calibration near misses would hold."""
     rows = []
+    p = lambda k, f, dflt=None: (preds.get(k) or {}).get(f, DEFAULT_BOUNDS.get(k, {}).get(f, dflt))
 
     def add(key, predicted, measured, held):
-        p = preds.get(key) or {}
         n = v[key].get("n", 0)
-        rows.append(dict(prediction=key, predicted=predicted + (" (draft)" if isinstance(p, dict) and p.get("draft") else ""),
-                         measured=measured if n else "no poses of this kind", result=("held" if held else "FAILED") if n else "-"))
-    p = lambda k, f, dflt: (preds.get(k) or {}).get(f, dflt)
-    add("P1", f">= {p('P1', 'min_repaired', 80)} near misses repaired", f"{v['P1']['value']} of {v['P1']['n']}",
-        v["P1"]["value"] >= p("P1", "min_repaired", 80))
-    add("P2", f"<= {p('P2', 'max_repaired', 2)} poses beyond 10 tau repaired (sanity check)", f"{v['P2']['value']} of {v['P2']['n']}",
-        v["P2"]["value"] <= p("P2", "max_repaired", 2))
-    add("P3", f"<= {_r(100 * p('P3', 'max_spoiled_share', 0.02))}% of correct poses spoiled",
+        draft = " (draft)" if p(key, "draft") else ""
+        rows.append(dict(prediction=key, predicted=predicted + draft, measured=measured if n else "no poses of this kind",
+                         result=("held" if held else "FAILED") if n else "-"))
+
+    def count(key, field, at_least, value=None, what=""):
+        """(predicted text, measured text, held) of one count bound."""
+        bound, of, n = p(key, field), p(key, "of"), v[key]["n"]
+        value = v[key]["value"] if value is None else value
+        if pilot and of and n:
+            held = value / n >= bound / of if at_least else value / n <= bound / of
+        else:
+            held = value >= bound if at_least else value <= bound
+        pred = f"{'>=' if at_least else '<='} {bound}" + (f" of {of}" if of else "") + what
+        meas = f"{value} of {n}"
+        if pilot and of:
+            pred += f" ({_r(100 * bound / of)}%)"
+            meas += f" ({_r(100 * value / n)}%)" if n else ""
+        elif of and n != of:
+            meas += f"; the plan expected {of}"
+        return pred, meas, held
+
+    add("P1", *count("P1", "min_repaired", True, what=" near misses repaired"))
+    pred, meas, held = count("P2", "max_repaired", False, what=" poses beyond 10 tau repaired")
+    add("P2", pred + " (sanity check)", meas, held)
+    add("P3", f"<= {_r(100 * p('P3', 'max_spoiled_share', 0.02))}% of correct poses spoiled (without the screw)",
         f"{v['P3']['value']} of {v['P3']['n']} ({_r(100 * v['P3']['share'], 1)}%)", v["P3"]["share"] <= p("P3", "max_spoiled_share", 0.02))
     add("P4", f">= {_r(100 * p('P4', 'min_rejected_share', 0.8))}% of DISK's poses beyond 4 tau rejected",
         f"{v['P4']['value']} of {v['P4']['n']} ({_r(100 * v['P4']['share'])}%)", v["P4"]["share"] >= p("P4", "min_rejected_share", 0.8))
     add("P5", f">= {_r(100 * p('P5', 'min_kept_share', 0.9))}% of SIFT and LightGlue-SIFT correct poses kept",
         f"{v['P5']['value']} of {v['P5']['n']} ({_r(100 * v['P5']['share'])}%)", v["P5"]["share"] >= p("P5", "min_kept_share", 0.9))
-    add("P6", f">= {p('P6', 'min_rejected', 4)} of the PCB's shifted DISK poses rejected", f"{v['P6']['value']} of {v['P6']['n']}",
-        v["P6"]["value"] >= p("P6", "min_rejected", 4))
+    pb, mb, hb = count("P6", "min_rejected_B", True, v["P6"]["value_B"])
+    pab, mab, hab = count("P6", "max_rejected_AB", False, v["P6"]["value_AB"])
+    add("P6", f"PCB's shifted DISK poses: B alone rejects {pb}, A then B rejects {pab}", f"B alone {mb}, A then B {mab}", hb and hab)
     add("P7", f"DISK silent wrong < {_r(100 * p('P7', 'max_silent_share', 0.15))}% and correct >= "
-              f"{_r(100 * p('P7', 'min_correct_share', 0.12))}%",
+              f"{_r(100 * p('P7', 'min_correct_share', 0.24))}%",
         f"silent wrong {_r(100 * v['P7']['silent'])}%, correct {_r(100 * v['P7']['correct'])}%",
-        v["P7"]["silent"] < p("P7", "max_silent_share", 0.15) and v["P7"]["correct"] >= p("P7", "min_correct_share", 0.12))
+        v["P7"]["silent"] < p("P7", "max_silent_share", 0.15) and v["P7"]["correct"] >= p("P7", "min_correct_share", 0.24))
+    add("P8", *count("P8", "min_spoiled", True, what=" screw correct poses spoiled by A"))
     return pd.DataFrame(rows)
 
 
@@ -345,7 +372,7 @@ def pilot(folders, out):
     thr_b, thr_ab = fit_thresholds(cal, "check_pub", "k_pub"), fit_thresholds(cal, "check_ref", "k_ref")
     _, preds = read_plan()
     v = prediction_values(ev)
-    j = judge(v, preds)
+    j = judge(v, preds, pilot=True)
     auroc = []
     g = cal[cal.method.isin(MATCHERS) & cal.success & cal.has_pose]
     for part, x in g.groupby("part"):
@@ -359,10 +386,9 @@ def pilot(folders, out):
     md = ["# Pilot on the calibration images\n",
           f"inspalign {__version__}. Calibration images only; no test image was used. B's numbers come from a split by image: the "
           "threshold is fitted on half of each part's calibration images and judged on the other half, then the halves swap. "
-          "The counts below are on the calibration images, so they are smaller than the test set's; compare shares, not counts.\n",
+          "The pools here are smaller than the test set's, so a prediction stated as a count (P1, P2, P6, P8) is judged as the "
+          "same share of the pool the plan names: P1's 80 of 101 near misses is 79%.\n",
           "## Estimates next to the predictions\n", GS.md_table(j),
-          (f"Near misses repaired, as a share: {_r(100 * v['P1']['share'])}% of {v['P1']['n']} (on the test images P1 needs 80 of "
-           "101, 79%).\n" if v["P1"]["n"] else ""),
           "## Does the check separate right from wrong? (AUROC, all calibration poses the method accepted)\n",
           GS.md_table(pd.DataFrame(auroc), "{:.2f}"),
           "## Thresholds fitted on all calibration images (these are the ones the test run will use)\n", GS.md_table(_thr_table(thr_b, thr_ab)),

@@ -1,7 +1,8 @@
 # Follow-up: can a refinement step and an independent check repair the accepted wrong poses?
 
-Status: **DRAFT, written 2026-11-05.** It becomes the pre-registration when it is committed, and it must be committed before any
-part of it is run on any image. Later changes go into section 9 as dated notes, made before the run they affect.
+Status: **pre-registered.** Written on 2026-11-05; the pilot on the calibration images ran on 2026-11-30 and P4-P8
+were set from it (sections 7 and 10). The commit that sets this status comes before any test image is scored. Later changes go
+into section 10 as dated notes, made before the run they affect.
 
 It builds on the analysis in PROTOCOL.md, section 12 (`analysis/error_anatomy/REPORT.md`): of the 395 wrong poses LightGlue on
 DISK accepted, 101 are near misses (1-2 x tau), 107 turned, 38 shifted and 149 turned and shifted. The method's own score
@@ -68,27 +69,52 @@ On the poses already in the published result files, with no method re-run:
 
 ## 7. Pilot and predictions
 
-**Pilot.** Before P4-P7 are fixed, A and B are run on the calibration images only. B's pilot numbers come from a split by
+**Pilot.** Before P4-P8 are fixed, A and B are run on the calibration images only. B's pilot numbers come from a split by
 image: the threshold is fitted on 5 calibration images and judged on the other 5, then the halves are swapped. The test images
-are not used for the pilot. P4-P7 are then set, this file is committed, and only after that are the test images run.
+are not used for the pilot. P4-P8 are then set, this file is committed, and only after that are the test images run.
+
+Done on 2026-11-30 (inspalign 0.11.1 for the scoring; `repair/pilot/REPORT.md`). On the held-out halves, A then B moved
+LightGlue on DISK from 75% silent wrong and 6% correct to 5% and 37%. A repaired 35 of 36 near misses and spoiled 3 of 130
+correct poses, all three on the screw (0.92-0.98 x tau before, 1.03-1.20 after). On the PCB, B alone rejected all 4 shifted
+DISK poses (edge score 0.00-0.01), but A moved them onto nearby edges (score 0.06-0.13) and A then B rejected only 1. On the
+screw no threshold meets the rule, so B rejects every screw pose.
 
 **Predictions.** Each is judged as written, on the test images. P1-P3 rest on the published results only: on 84 of the 86
 VisA near misses the contour method's own pose is right and within 2 x tau of LightGlue on DISK's pose; no correct VisA pose
-sits within reach of a wrong contour pose, while on the screw the edge optimum lies 1-3 x tau off on 34% of pairs.
+sits within reach of a wrong contour pose, while on the screw the edge optimum lies 1-3 x tau off on 34% of pairs. P4-P8 rest
+on the pilot: its rates per part, weighted by the test set's mix of parts, less a margin. P4, P5 and P7 each held in at least
+94% of 4,000 resamples of the calibration images (test images resampled within each part). P6 and P8 have small pools (5 and
+14); at the rates seen so far (1 in 4 rejected after A; the screw's 34%) each holds with a chance of about 90%.
 
 * **P1.** A turns at least 80 of LightGlue on DISK's 101 near misses into correct poses.
 * **P2 (a sanity check, not a prediction).** A turns at most 2 of LightGlue on DISK's 152 wrong poses beyond 10 x tau into
   correct poses. Each is more than 9 x tau from any right pose and A reaches 2 x tau; more would mean the reach rule is broken.
-* **P3.** A makes at most 2% of the published correct poses (the four matchers, pooled: 11 of 557) wrong. The screw is
-  reported separately.
+* **P3.** A makes at most 2% of the published correct poses of the four matchers, pooled, without the screw (11 of 543)
+  wrong. Pilot: 0 of 127.
+* **P4.** A then B rejects at least 80% of the 202 poses beyond 4 x tau that LightGlue on DISK accepted. Pilot estimate 90%.
+* **P5.** A then B keeps at least 90% of the 408 published correct poses of SIFT + RANSAC and LightGlue on SIFT, pooled.
+  Pilot estimate 95%; the 14 on the screw are expected to be lost, because B rejects every screw pose.
+* **P6.** Of the PCB's 5 shifted LightGlue on DISK poses, B alone rejects at least 4, and A then B rejects at most 2: A moves
+  a shifted pose onto the nearby edges, and its edge score rises past the threshold.
+* **P7.** With A then B, LightGlue on DISK's silent wrong over all 600 pairs falls from 66% to under 15%, and its correct rate
+  at least doubles, from 12% to at least 24%. Pilot estimate 5% and 37%.
+* **P8.** On the screw, A makes at least 3 of the 14 published correct poses of the four matchers wrong. Pilot: 3 of 3.
 
-Draft values for P4-P7, to be replaced after the pilot:
+The block below is what `python -m inspalign.repair` reads to judge the predictions; it must match the text above. `of` is the
+size of a count's pool on the test images: the report points out a pool of another size, and the pilot judges a count as the
+same share of its own pool. The run on the test images is refused while any entry is marked `draft: true`, while the status at
+the top says DRAFT, or while this file has changes that are not committed.
 
-* **P4.** A then B rejects at least 80% of LightGlue on DISK's wrong poses beyond 4 x tau.
-* **P5.** A then B keeps at least 90% of the published correct poses of SIFT + RANSAC and LightGlue on SIFT, pooled.
-* **P6.** On the PCB, B rejects at least 4 of the 5 shifted LightGlue on DISK poses.
-* **P7.** With A then B, LightGlue on DISK's pooled silent wrong falls from 66% to under 15%. Its correct rate is no lower than
-  the published 12%.
+```yaml
+P1: {min_repaired: 80, of: 101}                         # LightGlue on DISK's near misses (1-2 x tau)
+P2: {max_repaired: 2, of: 152}                          # its accepted poses beyond 10 x tau (sanity check)
+P3: {max_spoiled_share: 0.02}                           # of the four matchers' correct poses without the screw (543)
+P4: {min_rejected_share: 0.80}                          # of LightGlue on DISK's accepted poses beyond 4 x tau (202)
+P5: {min_kept_share: 0.90}                              # of SIFT + RANSAC and LightGlue on SIFT correct poses (408)
+P6: {min_rejected_B: 4, max_rejected_AB: 2, of: 5}      # the PCB's shifted LightGlue on DISK poses
+P7: {max_silent_share: 0.15, min_correct_share: 0.24}   # LightGlue on DISK, all 600 pairs, after A then B
+P8: {min_spoiled: 3, of: 14}                            # the screw's correct poses of the four matchers
+```
 
 The block below is what `python -m inspalign.repair` reads to judge the predictions; it must match the text above. The run on
 the test images is refused while any entry is marked `draft: true`, while the status at the top says DRAFT, or while this file
@@ -118,7 +144,7 @@ python -m inspalign.repair score --config configs/parts/pcb.yaml --data data/pcb
 python -m inspalign.repair pilot repair/pcb_calib repair/metal_nut_calib repair/screw_calib repair/chewing_gum_calib repair/fryum_calib --out repair/pilot
 ```
 
-Then set P4-P7, remove `draft: true`, change the status to "pre-registered", commit, and only then:
+Then set P4-P8, remove `draft: true`, change the status to "pre-registered", commit, and only then:
 
 ```
 python -m inspalign.repair score --config configs/parts/pcb.yaml --data data/pcb --run results/pcb --out repair/pcb --set test
@@ -130,3 +156,13 @@ python -m inspalign.repair report --test repair/pcb repair/metal_nut repair/scre
 * 2026-11-30 (0.11.1): collapsed poses (section 4). Scoring the calibration images stopped on metal nut, screw and fryum
   ("Singular matrix"): A and B invert the pose, and a collapsed one has no inverse. They now fail B and stay unchanged under
   A, as poses without a score already did. Found while scoring calibration images; no test image had been scored.
+* 2026-11-30, after the pilot (0.11.2; scoring unchanged since 0.11.1). No test image had been scored.
+  * P3 leaves out the screw, and the screw gets its own prediction, P8. All 3 correct poses A spoiled in the pilot were on the
+    screw, where the edge optimum lies 1-3 x tau off (section 7); with the screw's 14 in its pool, P3 would test the screw
+    rather than A.
+  * P6 is restated. The draft (B rejects at least 4 of 5) did not say which arm, and the code judged A then B, which rejected
+    1 of 4 in the pilot while B alone rejected 4 of 4. The new P6 predicts both. The threshold rule is unchanged: a rule that
+    raises the threshold to the lowest right pose would reject all 4, but changes the rule of PROTOCOL.md, section 9.
+  * P4, P5 and P7 set from the pilot (section 7). P7's correct rate rises from "no lower than 12%" to "at least 24%".
+  * The pilot report judged P1's count (80) against the calibration pool (36) and printed FAILED for 35 of 36. Counts now
+    carry the size of their test pool (`of`), and the pilot judges them as shares of it.
