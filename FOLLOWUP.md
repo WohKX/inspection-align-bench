@@ -116,6 +116,20 @@ P7: {max_silent_share: 0.15, min_correct_share: 0.24}   # LightGlue on DISK, all
 P8: {min_spoiled: 3, of: 14}                            # the screw's correct poses of the four matchers
 ```
 
+The block below is what `python -m inspalign.repair` reads to judge the predictions; it must match the text above. The run on
+the test images is refused while any entry is marked `draft: true`, while the status at the top says DRAFT, or while this file
+has changes that are not committed.
+
+```yaml
+P1: {min_repaired: 80}                                  # of LightGlue on DISK's 101 near misses
+P2: {max_repaired: 2}                                   # of its 152 wrong poses beyond 10 x tau (sanity check)
+P3: {max_spoiled_share: 0.02}                           # of the published correct poses of the four matchers
+P4: {min_rejected_share: 0.80, draft: true}             # of LightGlue on DISK's accepted poses beyond 4 x tau
+P5: {min_kept_share: 0.90, draft: true}                 # of SIFT + RANSAC and LightGlue on SIFT correct poses
+P6: {min_rejected: 4, draft: true}                      # of the PCB's 5 shifted LightGlue on DISK poses
+P7: {max_silent_share: 0.15, min_correct_share: 0.12, draft: true}   # LightGlue on DISK, pooled, after A then B
+```
+
 ## 8. Not in scope
 
 Re-running any matcher, new parameters for any method, new parts or images, and choosing goldens. The preview in
