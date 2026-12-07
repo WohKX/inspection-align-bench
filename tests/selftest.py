@@ -552,10 +552,10 @@ def test_calibration_rule_threshold():
 def test_counts_are_judged_as_shares_in_the_pilot():
     """A count names its test pool (`of`): the report judges the count, the pilot the same share of its smaller pool."""
     from inspalign import repair as R
-    preds = {"P1": {"min_repaired": 80, "of": 101}, "P6": {"min_rejected_B": 4, "max_rejected_AB": 2, "of": 5},
+    preds = {"P1": {"min_repaired": 80, "of": 101}, "P6": {"min_rejected_B": 4, "min_let_through_by_A": 1, "of": 5},
              "P8": {"min_spoiled": 3, "of": 14}}
     v = dict(P1=dict(n=36, value=35), P2=dict(n=0, value=0), P3=dict(n=10, value=0, share=0.0),
-             P4=dict(n=10, value=9, share=0.9), P5=dict(n=10, value=10, share=1.0), P6=dict(n=4, value_B=4, value_AB=1),
+             P4=dict(n=10, value=9, share=0.9), P5=dict(n=10, value=10, share=1.0), P6=dict(n=4, value_B=4, value_through=3),
              P7=dict(n=10, silent=0.05, correct=0.4), P8=dict(n=3, value=3))
     pil = R.judge(v, preds, pilot=True).set_index("prediction")
     assert pil.loc["P1", "result"] == "held" and "97%" in pil.loc["P1", "measured"] and "79%" in pil.loc["P1", "predicted"]
@@ -563,8 +563,59 @@ def test_counts_are_judged_as_shares_in_the_pilot():
     rep = R.judge(v, preds).set_index("prediction")
     assert rep.loc["P1", "result"] == "FAILED" and "the plan expected 101" in rep.loc["P1", "measured"]
     assert rep.loc["P8", "result"] == "held"                       # 3 >= 3, pool 3 of the expected 14 pointed out
-    v["P6"] = dict(n=5, value_B=5, value_AB=3)
-    assert R.judge(v, preds).set_index("prediction").loc["P6", "result"] == "FAILED"     # A then B rejected 3 > 2
+    v["P6"] = dict(n=5, value_B=5, value_through=0)
+    assert R.judge(v, preds).set_index("prediction").loc["P6", "result"] == "FAILED"     # none let through after A
+
+
+def test_plan_with_two_prediction_blocks_is_refused():
+    """A merge once left a stale draft block below the final one: read_plan raises, and the test-image guard refuses."""
+    from inspalign import repair as R
+    with tempfile.TemporaryDirectory() as tmp:
+        plan = os.path.join(tmp, "PLAN.md")
+        with open(plan, "w") as f:
+            f.write("Status: pre-registered\n\n```yaml\nP1: {min_repaired: 80}\n```\n\n"
+                    "```yaml\nP1: {min_repaired: 70}\nP4: {min_rejected_share: 0.8, draft: true}\n```\n")
+        try:
+            R.read_plan(plan)
+            raise AssertionError("two blocks must be an error")
+        except ValueError as e:
+            assert "2" in str(e)
+        try:
+            R.require_committed_plan(plan)
+            raise AssertionError("a plan with two blocks must be refused")
+        except SystemExit as e:
+            assert "2 prediction blocks" in str(e) and "exactly one" in str(e), str(e)
+
+
+def _toy_evaluated():
+    """A small evaluated-style table: two parts, one of them without a threshold."""
+    return pd.DataFrame(dict(
+        part=["a", "a", "a", "b", "b"], test=["1", "2", "3", "1", "2"], method="lightglue_disk",
+        success=True, has_pose=True, check_pub=[0.9, 0.1, 0.5, 0.9, 0.2], check_ref=[0.9, 0.6, 0.5, 0.9, np.nan],
+        k_pub=[0.5, 1.5, 6.0, 0.5, 8.0], k_ref=[0.5, 0.8, 5.0, 0.5, 8.0], kind_pub=[None, "near miss", "shifted", None, "turned"]))
+
+
+def test_a_part_without_threshold_rejects_everything():
+    """"accept none" is None in the threshold dicts and NaN once pandas maps it; neither may pass, nor may a missing score."""
+    from inspalign import repair as R
+    d = R.arms(_toy_evaluated(), {"a": {"threshold": 0.4}, "b": {"threshold": None}}, {"a": {"threshold": 0.55}})
+    b = d[d.part == "b"]
+    assert not b.acc_B.any() and not b.acc_AB.any() and not b.acc_BA.any()
+    a = d[d.part == "a"]
+    assert a.acc_B.tolist() == [True, False, True] and a.acc_AB.tolist() == [True, True, False]
+    assert a.out_BA.tolist() == ["correct", "declined", "silent_wrong"]    # B rejects the near miss before A could fix it
+    assert R._passes([0.5, np.nan, 0.5], [np.nan, 0.1, None]).tolist() == [False, False, False]
+
+
+def test_kind_partition_adds_up():
+    """What A then B did to each kind of DISK's accepted wrong poses: disjoint columns that add up to the poses."""
+    from inspalign import repair as R
+    d = R.arms(_toy_evaluated(), {"a": {"threshold": 0.4}}, {"a": {"threshold": 0.55}, "b": {"threshold": 0.1}})
+    t = R.kind_partition(d)
+    cols = ["made_right_by_A_and_kept", "made_right_by_A_then_rejected_by_B", "stayed_wrong_rejected_by_B", "stayed_wrong_silent"]
+    assert (t[cols].sum(axis=1) == t.poses).all() and t.poses.sum() == 3
+    near = t.set_index("kind").loc["near miss"]
+    assert near.made_right_by_A_and_kept == 1 and near.made_right_by_A_then_rejected_by_B == 0
 
 
 def test_repair_pipeline_on_demo():
@@ -589,8 +640,14 @@ def test_repair_pipeline_on_demo():
         assert (sift.err_ref < 1).all() and (sift.check_ref > 0.9).all()                             # correct poses kept
         j = R.pilot([rep], os.path.join(tmp, "pilot"))
         assert list(j.prediction) == [f"P{i}" for i in range(1, 9)]
+        md = open(os.path.join(tmp, "pilot", "REPORT.md"), encoding="utf-8").read()
+        for needle in ("B then A", "wrong_among_accepted", "lowest_right", "fitted on each half", "building the edge model",
+                       "thresholds the test run will use"):
+            assert needle in md, needle
         j = R.report([rep], [rep], os.path.join(tmp, "report"), check_plan=False)
         assert os.path.exists(os.path.join(tmp, "report", "REPORT.md")) and len(j) == 8
+        ci = pd.read_csv(os.path.join(tmp, "report", "intervals.csv"))
+        assert set(ci.outcome) == set(R.OUTCOMES) and "pooled" in set(ci.part) and "demo" in set(ci.part)
         plan = os.path.join(tmp, "PLAN.md")
         with open(plan, "w") as f:
             f.write("Status: DRAFT\n\n```yaml\nP1: {min_repaired: 80}\nP4: {min_rejected_share: 0.8, draft: true}\n```\n")

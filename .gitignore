@@ -9,3 +9,5 @@ results/**/points.csv
 results/**/run.log
 results/**/done_pairs.txt
 results/**/results_classified.csv
+# a local clone of LightGlue (installed separately) is never part of this repository
+LightGlue/
