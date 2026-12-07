@@ -4,6 +4,7 @@
        reach of about 2 x tau. A only moves the pose; the method's accept / reject decision stays.
     B  independent check: the edge-direction agreement of the final pose (0..1), with one threshold per part fitted on the
        calibration poses of the four matchers (the rule of PROTOCOL.md, section 9). Accepted = the method accepts AND B passes.
+    Arms: as published, A, B, A then B, and B then A (B decides on the original pose; A refines only what B passed).
 
 Three steps (FOLLOWUP.md, sections 3-7):
 
@@ -45,10 +46,10 @@ MATCHERS = ["phase_correlation", "sift_ransac", "lightglue_disk", "lightglue_sif
 BASE = MATCHERS + ["contour_shape_match"]
 NAME = {"phase_correlation": "Phase correlation", "sift_ransac": "SIFT + RANSAC", "lightglue_disk": "LightGlue on DISK",
         "lightglue_sift": "LightGlue on SIFT", "contour_shape_match": "Contour matching"}
-ARMS = [("published", "as published"), ("A", "A: refine"), ("B", "B: check"), ("AB", "A then B")]
+ARMS = [("published", "as published"), ("A", "A: refine"), ("B", "B: check"), ("AB", "A then B"), ("BA", "B then A")]
 OUTCOMES = ["correct", "silent_wrong", "lost", "declined"]
 RISK = 0.05
-DEFAULT_BOUNDS = dict(P1=dict(min_repaired=80), P2=dict(max_repaired=2), P6=dict(min_rejected_B=4, max_rejected_AB=2),
+DEFAULT_BOUNDS = dict(P1=dict(min_repaired=80), P2=dict(max_repaired=2), P6=dict(min_rejected_B=4, min_let_through_by_A=1),
                       P8=dict(min_spoiled=3))                  # used only when a plan leaves a prediction out (FOLLOWUP.md has all)
 
 
@@ -60,26 +61,35 @@ def _r(v, nd=0):
 # the plan must be committed before the test images are touched
 
 def read_plan(path=FOLLOWUP):
-    """(status line, predictions dict) from FOLLOWUP.md; the predictions are the ```yaml block of section 7."""
+    """(status line, predictions dict) from FOLLOWUP.md; the predictions are the one ```yaml block of section 7.
+    More than one such block is an error (a merge once left a stale draft block below the final one)."""
     import yaml
     text = open(path, encoding="utf-8").read()
     m = re.search(r"^Status:(.*)$", text, re.M)
     status = m.group(1).strip() if m else ""
-    b = re.search(r"```yaml\s*\n(.*?)```", text, re.S)
-    preds = yaml.safe_load(b.group(1)) if b else {}
+    blocks = re.findall(r"```yaml\s*\n(.*?)```", text, re.S)
+    if len(blocks) > 1:
+        raise ValueError(f"{os.path.basename(path)} has {len(blocks)} ```yaml prediction blocks; it must have exactly one")
+    preds = yaml.safe_load(blocks[0]) if blocks else {}
     return status, preds or {}
 
 
 def require_committed_plan(path=FOLLOWUP):
-    status, preds = read_plan(path)
     problems = []
+    try:
+        status, preds = read_plan(path)
+    except ValueError:
+        status, preds = "", None
+        n = len(re.findall(r"```yaml\s*\n(.*?)```", open(path, encoding="utf-8").read(), re.S))
+        problems.append(f"there are {n} prediction blocks (```yaml) where there must be exactly one")
     if "DRAFT" in status.upper():
         problems.append("its status still says DRAFT")
-    drafts = [k for k, v in preds.items() if isinstance(v, dict) and v.get("draft")]
-    if drafts:
-        problems.append(f"predictions {', '.join(drafts)} are still marked draft")
-    if not preds:
-        problems.append("there is no predictions block")
+    if preds is not None:
+        drafts = [k for k, v in preds.items() if isinstance(v, dict) and v.get("draft")]
+        if drafts:
+            problems.append(f"predictions {', '.join(drafts)} are still marked draft")
+        if not preds:
+            problems.append("there is no predictions block")
     try:
         here = os.path.dirname(os.path.abspath(path))
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", os.path.basename(path)], cwd=here, capture_output=True).returncode == 0
@@ -109,6 +119,7 @@ def score(config, data, run, out, which, part=None, limit=None, quiet=False):
         require_committed_plan()
     cfg = E.load_config(config, {"data": {"root": data}})
     E._CFG = cfg
+    cv2.setNumThreads(int(cfg.get("cv2_threads") or 1))     # one CPU, one job (FOLLOWUP.md, section 6), as gteval does
     part = part or (os.path.splitext(os.path.basename(config))[0] if config else os.path.basename(os.path.normpath(data)))
     tau = float(cfg["tau_px"])
     pairs, _ = A.discover_pairs(data, cfg["data"].get("templates") or {}, cfg["data"].get("template_image"))
@@ -173,7 +184,8 @@ def score(config, data, run, out, which, part=None, limit=None, quiet=False):
                run=os.path.basename(os.path.normpath(run)),
                pairs=len(pairs), poses=len(df), tau_px=tau, reach_px=2 * tau, contour_params=entry.get("params") or {},
                started=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t_start)), seconds=round(time.time() - t_start, 1),
-               opencv=cv2.__version__, python=platform.python_version(), platform=platform.platform())
+               opencv=cv2.__version__, cv2_threads=cv2.getNumThreads(), python=platform.python_version(),
+               platform=platform.platform())
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(man, f, indent=2, default=str)
     return df
@@ -202,20 +214,37 @@ def fit_thresholds(cal, check_col, k_col):
     for part, g in cal[cal.method.isin(MATCHERS) & cal.success & cal.has_pose].groupby("part"):
         ok = g[check_col].notna()
         right = (g[k_col] <= 1).to_numpy()[ok.to_numpy()]
-        out[part] = dict(threshold=GS.max_risk_threshold(g.loc[ok, check_col], right, RISK), poses=int(ok.sum()),
-                         right=int(right.sum()), wrong=int((~right).sum()))
+        sc = g.loc[ok, check_col].to_numpy(float)
+        t = GS.max_risk_threshold(sc, right, RISK)
+        min_right = float(sc[right].min()) if right.any() else np.nan
+        out[part] = dict(threshold=t, poses=int(ok.sum()), right=int(right.sum()), wrong=int((~right).sum()),
+                         min_right=min_right, max_wrong=float(sc[~right].max()) if (~right).any() else np.nan,
+                         wrong_below_every_right=(int(((sc >= t) & (sc < min_right) & ~right).sum())
+                                                  if t is not None and right.any() else 0))
     return out
 
 
+def _passes(scores, thresholds):
+    """Score >= threshold; False where either is missing. A part without a threshold ("accept none") maps to None, which
+    pandas turns into NaN, so both are tested explicitly rather than relying on NaN comparing False."""
+    out = []
+    for c, t in zip(scores, thresholds):
+        ok = t is not None and c is not None and np.isfinite(float(t)) and np.isfinite(float(c))
+        out.append(bool(ok and c >= t))
+    return np.array(out, bool)
+
+
 def arms(d, thr_b, thr_ab):
-    """Accepted and error (in tau) of every pose under the four arms."""
+    """Accepted and error (in tau) of every pose under the five arms. B then A: B decides on the original pose, and A refines
+    only the poses B passed, so a pose B rejects keeps its original error."""
     d = d.copy()
     tb = d.part.map(lambda p: (thr_b.get(p) or {}).get("threshold"))
     tab = d.part.map(lambda p: (thr_ab.get(p) or {}).get("threshold"))
-    pass_b = np.array([c >= t if (t is not None and np.isfinite(c)) else False for c, t in zip(d.check_pub, tb)])
-    pass_ab = np.array([c >= t if (t is not None and np.isfinite(c)) else False for c, t in zip(d.check_ref, tab)])
+    pass_b, pass_ab = _passes(d.check_pub, tb), _passes(d.check_ref, tab)
     acc = d.success.astype(bool) & d.has_pose
-    for arm, a, k in (("published", acc, d.k_pub), ("A", acc, d.k_ref), ("B", acc & pass_b, d.k_pub), ("AB", acc & pass_ab, d.k_ref)):
+    k_ba = pd.Series(np.where(acc & pass_b, d.k_ref, d.k_pub), index=d.index)
+    for arm, a, k in (("published", acc, d.k_pub), ("A", acc, d.k_ref), ("B", acc & pass_b, d.k_pub), ("AB", acc & pass_ab, d.k_ref),
+                      ("BA", acc & pass_b, k_ba)):
         d[f"acc_{arm}"] = a
         d[f"k_{arm}"] = k
         d[f"out_{arm}"] = np.select([~d.has_pose, a & (k <= 1), a & (k > 1), ~a & (k <= 1)],
@@ -224,7 +253,7 @@ def arms(d, thr_b, thr_ab):
 
 
 def prediction_values(d):
-    """The quantities of P1-P7 (FOLLOWUP.md, section 7) on an evaluated table."""
+    """The quantities of P1-P8 (FOLLOWUP.md, section 7) on an evaluated table."""
     disk = d[d.method == "lightglue_disk"]
     acc = disk.success.astype(bool) & disk.has_pose
     near = disk[acc & (disk.k_pub > 1) & (disk.k_pub <= 2)]
@@ -241,7 +270,7 @@ def prediction_values(d):
         P3=dict(n=len(cor4), value=int((cor4.k_ref > 1).sum()), share=share(cor4.k_ref > 1)),
         P4=dict(n=len(far4), value=int((~far4.acc_AB).sum()), share=share(~far4.acc_AB)),
         P5=dict(n=len(cor2), value=int(cor2.out_AB.eq("correct").sum()), share=share(cor2.out_AB.eq("correct"))),
-        P6=dict(n=len(pcb), value_B=int((~pcb.acc_B).sum()), value_AB=int((~pcb.acc_AB).sum())),
+        P6=dict(n=len(pcb), value_B=int((~pcb.acc_B).sum()), value_through=int((~pcb.acc_B & pcb.acc_AB).sum())),
         P7=dict(n=len(disk), silent=share(disk.out_AB.eq("silent_wrong")), correct=share(disk.out_AB.eq("correct"))),
         P8=dict(n=len(screw), value=int((screw.k_ref > 1).sum())))
 
@@ -288,8 +317,9 @@ def judge(v, preds, pilot=False):
     add("P5", f">= {_r(100 * p('P5', 'min_kept_share', 0.9))}% of SIFT and LightGlue-SIFT correct poses kept",
         f"{v['P5']['value']} of {v['P5']['n']} ({_r(100 * v['P5']['share'])}%)", v["P5"]["share"] >= p("P5", "min_kept_share", 0.9))
     pb, mb, hb = count("P6", "min_rejected_B", True, v["P6"]["value_B"])
-    pab, mab, hab = count("P6", "max_rejected_AB", False, v["P6"]["value_AB"])
-    add("P6", f"PCB's shifted DISK poses: B alone rejects {pb}, A then B rejects {pab}", f"B alone {mb}, A then B {mab}", hb and hab)
+    pt, mt, ht = count("P6", "min_let_through_by_A", True, v["P6"]["value_through"])
+    add("P6", f"PCB's shifted DISK poses: B alone rejects {pb}; of those, A then B lets {pt} through",
+        f"B alone rejected {mb}; let through after A {mt}", hb and ht)
     add("P7", f"DISK silent wrong < {_r(100 * p('P7', 'max_silent_share', 0.15))}% and correct >= "
               f"{_r(100 * p('P7', 'min_correct_share', 0.24))}%",
         f"silent wrong {_r(100 * v['P7']['silent'])}%, correct {_r(100 * v['P7']['correct'])}%",
@@ -306,6 +336,8 @@ def outcome_table(d, by=("method",), methods=BASE):
             o = g[f"out_{arm}"]
             r = dict(zip(by, key))
             r.update(arm=label, pairs=len(g), **{c: 100 * o.eq(c).mean() for c in OUTCOMES})
+            n_acc = int(o.isin(["correct", "silent_wrong"]).sum())
+            r["wrong_among_accepted"] = 100 * o.eq("silent_wrong").sum() / n_acc if n_acc else np.nan
             rows.append(r)
     t = pd.DataFrame(rows)
     if "method" in t:
@@ -318,9 +350,57 @@ def _thr_table(thr_b, thr_ab):
     for part in sorted(set(thr_b) | set(thr_ab)):
         for arm, t in (("B on the original poses", thr_b), ("B after A", thr_ab)):
             e = t.get(part) or {}
+            num = lambda k: "-" if not np.isfinite(e.get(k, np.nan)) else _r(e[k], 3)
             rows.append(dict(part=part, arm=arm, threshold="accept none" if e.get("threshold") is None else _r(e["threshold"], 3),
-                             calibration_poses=e.get("poses", 0), right=e.get("right", 0), wrong=e.get("wrong", 0)))
+                             calibration_poses=e.get("poses", 0), right=e.get("right", 0), wrong=e.get("wrong", 0),
+                             lowest_right=num("min_right"), highest_wrong=num("max_wrong"),
+                             wrong_passed_below_every_right=e.get("wrong_below_every_right", 0)))
     return pd.DataFrame(rows)
+
+
+THR_NOTE = ("The rule takes the lowest threshold with at most 5% wrong among the accepted poses, so where few wrong poses are "
+            "left it can sit below every right pose and let the wrong ones between pass (last column). The budget is per part, "
+            "pooled over the four matchers: one matcher's share of wrong among its accepted poses can be higher (see the "
+            "outcome table's last column).\n")
+
+
+def _threads(folders):
+    """The OpenCV thread counts the scoring ran with, from the manifests (not recorded before 0.11.3)."""
+    out = set()
+    for f in folders:
+        try:
+            out.add(json.load(open(os.path.join(f, "manifest.json"), encoding="utf-8")).get("cv2_threads"))
+        except (OSError, ValueError):
+            out.add(None)
+    return out
+
+
+def _timing(d, folders):
+    th = _threads(folders)
+    how = ("One CPU thread." if th == {1} else
+           "Scored before 0.11.3, without a fixed OpenCV thread count, so these are not one-thread times." if th == {None} else
+           f"OpenCV threads in the scoring runs: {', '.join(str(t) for t in sorted(th, key=str))}.")
+    return (f"Median time per pose: building the edge model {_r(d.t_model_ms.median())} ms (once per pair; the golden's side "
+            f"could be built in advance), refinement {_r(d.t_refine_ms.median())} ms, check {_r(d.t_check_ms.median(), 2)} ms. "
+            f"{how}\n")
+
+
+def kind_partition(d):
+    """LightGlue on DISK's accepted wrong poses, by kind: what A then B did to each. The four columns after `poses` are
+    disjoint and add up to it."""
+    disk = d[(d.method == "lightglue_disk") & d.success.astype(bool) & d.has_pose & (d.k_pub > 1)]
+    rows = []
+    for kind, g in disk.groupby("kind_pub"):
+        right = g.k_ref <= 1
+        rows.append(dict(kind=kind, poses=len(g), made_right_by_A_and_kept=int((right & g.acc_AB).sum()),
+                         made_right_by_A_then_rejected_by_B=int((right & ~g.acc_AB).sum()),
+                         stayed_wrong_rejected_by_B=int((~right & ~g.acc_AB).sum()),
+                         stayed_wrong_silent=int((~right & g.acc_AB).sum())))
+    t = pd.DataFrame(rows)
+    if len(t):
+        t["kind"] = pd.Categorical(t.kind, GS.ANATOMY_KINDS)
+        t = t.sort_values("kind")
+    return t
 
 
 def _figure_checks(cal, thr, out):
@@ -354,25 +434,61 @@ def _figure_checks(cal, thr, out):
     return p
 
 
+def ci_long(d, methods=BASE):
+    """Every outcome of every arm, per method and part and pooled, with a 95% interval over test images (FOLLOWUP.md, 6)."""
+    rows = []
+    for m in methods:
+        g_m = d[d.method == m]
+        for part, g in [("pooled", g_m)] + list(g_m.groupby("part")):
+            if g.empty:
+                continue
+            for arm, label in ARMS:
+                for o in OUTCOMES:
+                    e = g[f"out_{arm}"].eq(o)
+                    lo, hi = GS.boot_ci(g, e)
+                    rows.append(dict(method=NAME.get(m, m), part=part, arm=label, outcome=o, value=100 * e.mean(), lo=lo, hi=hi))
+    return pd.DataFrame(rows)
+
+
+def ci_table(ci, which):
+    """One row per method (and part) and arm; each outcome as 'value [lo-hi]' in percent."""
+    if ci.empty:
+        return pd.DataFrame()
+    x = ci[ci.part == "pooled"] if which == "pooled" else ci[ci.part != "pooled"]
+    cell = x.apply(lambda r: f"{_r(r.value, 1)} [{_r(r.lo, 1)}-{_r(r.hi, 1)}]", axis=1)
+    keys = ["method", "arm"] if which == "pooled" else ["part", "method", "arm"]
+    t = x.assign(cell=cell).pivot_table(index=keys, columns="outcome", values="cell", aggfunc="first", sort=False)
+    return t.reindex(columns=OUTCOMES).reset_index()
+
+
 # ---------------------------------------------------------------------------------------------------------------------------
 # 2. pilot
 
 def pilot(folders, out):
     os.makedirs(out, exist_ok=True)
     cal = load(folders)
-    evaluated = []
+    evaluated, halves = [], []
     for part, g in cal.groupby("part"):
         tests = sorted(g.test.unique())
         half = {t: i % 2 for i, t in enumerate(tests)}
         h = g.test.map(half)
         for f in (0, 1):
             fit, ev = g[h == f], g[h != f]
-            evaluated.append(arms(ev, fit_thresholds(fit, "check_pub", "k_pub"), fit_thresholds(fit, "check_ref", "k_ref")))
+            tb, tab = fit_thresholds(fit, "check_pub", "k_pub"), fit_thresholds(fit, "check_ref", "k_ref")
+            evaluated.append(arms(ev, tb, tab))
+            for arm, t in (("B on the original poses", tb), ("B after A", tab)):
+                e = t.get(part) or {}
+                halves.append(dict(part=part, fitted_on=f"half {f}", judged_on=f"half {1 - f}", arm=arm,
+                                   threshold="accept none" if e.get("threshold") is None else _r(e["threshold"], 4),
+                                   right=e.get("right", 0), wrong=e.get("wrong", 0)))
     ev = pd.concat(evaluated, ignore_index=True)
     thr_b, thr_ab = fit_thresholds(cal, "check_pub", "k_pub"), fit_thresholds(cal, "check_ref", "k_ref")
     _, preds = read_plan()
     v = prediction_values(ev)
     j = judge(v, preds, pilot=True)
+    # the same quantities with the thresholds the test run will use: fitted on all calibration images and judged on them,
+    # so in-sample (optimistic); it shows how far the 5-image halves move the estimates
+    j_full = judge(prediction_values(arms(cal, thr_b, thr_ab)), preds, pilot=True)
     auroc = []
     g = cal[cal.method.isin(MATCHERS) & cal.success & cal.has_pose]
     for part, x in g.groupby("part"):
@@ -382,18 +498,24 @@ def pilot(folders, out):
             auroc.append(dict(part=part, poses=lab, right=int(r[ok].sum()), wrong=int((~r[ok]).sum()),
                               auroc=GS.auroc(x[col][ok], r[ok]) if 0 < r[ok].sum() < ok.sum() else np.nan))
     fig = _figure_checks(cal, thr_ab, out)
-    t_ref, t_chk = cal.t_refine_ms.median(), cal.t_check_ms.median()
     md = ["# Pilot on the calibration images\n",
           f"inspalign {__version__}. Calibration images only; no test image was used. B's numbers come from a split by image: the "
           "threshold is fitted on half of each part's calibration images and judged on the other half, then the halves swap. "
           "The pools here are smaller than the test set's, so a prediction stated as a count (P1, P2, P6, P8) is judged as the "
           "same share of the pool the plan names: P1's 80 of 101 near misses is 79%.\n",
           "## Estimates next to the predictions\n", GS.md_table(j),
+          "## The same, with the thresholds the test run will use\n",
+          "Fitted on all calibration images and judged on the same images, so in-sample and optimistic. The held-out estimates "
+          "above use thresholds fitted on 5 images, which can sit far lower (next section).\n", GS.md_table(j_full),
           "## Does the check separate right from wrong? (AUROC, all calibration poses the method accepted)\n",
           GS.md_table(pd.DataFrame(auroc), "{:.2f}"),
-          "## Thresholds fitted on all calibration images (these are the ones the test run will use)\n", GS.md_table(_thr_table(thr_b, thr_ab)),
-          "## Outcomes on the held-out halves, all parts\n", GS.md_table(outcome_table(ev), "{:.1f}"),
-          f"Median time per pose: refinement {_r(t_ref)} ms, check {_r(t_chk, 1)} ms.\n",
+          "## Thresholds fitted on all calibration images (these are the ones the test run will use)\n",
+          GS.md_table(_thr_table(thr_b, thr_ab)), THR_NOTE,
+          "## Thresholds fitted on each half (the held-out estimates use these)\n", GS.md_table(pd.DataFrame(halves)),
+          "## Outcomes on the held-out halves, all parts\n",
+          "Outcomes are % of all pairs; the last column is % wrong among the poses accepted.\n",
+          GS.md_table(outcome_table(ev), "{:.1f}"),
+          _timing(cal, folders),
           f"![]({os.path.basename(fig)})\n"]
     with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md))
@@ -416,25 +538,8 @@ def report(test_folders, calib_folders, out, check_plan=True):
     _, preds = read_plan()
     v = prediction_values(d)
     j = judge(v, preds)
-    ci = []
-    for m in BASE:
-        g = d[d.method == m]
-        if g.empty:
-            continue
-        for arm, label in ARMS:
-            for o in ("correct", "silent_wrong"):
-                e = g[f"out_{arm}"].eq(o)
-                lo, hi = GS.boot_ci(g, e)
-                ci.append(dict(method=NAME[m], arm=label, outcome=o, value=100 * e.mean(), lo=lo, hi=hi))
-    disk = d[(d.method == "lightglue_disk") & d.success.astype(bool) & d.has_pose & (d.k_pub > 1)]
-    trans = []
-    for kind, g in disk.groupby("kind_pub"):
-        trans.append(dict(kind=kind, poses=len(g), made_correct_by_A=int((g.k_ref <= 1).sum()),
-                          rejected_by_A_then_B=int((~g.acc_AB).sum()), still_silent_wrong=int(g.out_AB.eq("silent_wrong").sum())))
-    trans = pd.DataFrame(trans)
-    if len(trans):
-        trans["kind"] = pd.Categorical(trans.kind, GS.ANATOMY_KINDS)
-        trans = trans.sort_values("kind")
+    ci = ci_long(d)
+    trans = kind_partition(d)
     cor = d[d.method.isin(MATCHERS) & d.success.astype(bool) & (d.k_pub <= 1)]
     cost = pd.DataFrame([dict(method=NAME[m], correct_published=len(g), made_wrong_by_A=int((g.k_ref > 1).sum()),
                               rejected_by_A_then_B=int((~g.acc_AB).sum())) for m, g in cor.groupby("method")])
@@ -443,19 +548,22 @@ def report(test_folders, calib_folders, out, check_plan=True):
           f"inspalign {__version__}; the plan in FOLLOWUP.md was committed before this run. Thresholds of check B were fitted on "
           "the calibration images only.\n",
           "## Predictions\n", GS.md_table(j),
-          "## Outcomes, all five parts pooled (% of pairs)\n", GS.md_table(outcome_table(d), "{:.1f}"),
+          "## Outcomes, all five parts pooled (% of pairs)\n",
+          "The last column is % wrong among the poses accepted.\n", GS.md_table(outcome_table(d), "{:.1f}"),
           "Contour matching: check B is its own score, so B is not an independent check there.\n",
-          "95% intervals over test images:\n", GS.md_table(pd.DataFrame(ci), "{:.1f}"),
-          "## LightGlue on DISK: what happened to each kind of wrong pose it accepted\n", GS.md_table(trans),
+          "95% intervals over test images (resampled within each part), pooled:\n", GS.md_table(ci_table(ci, "pooled")),
+          "## LightGlue on DISK: what happened to each kind of wrong pose it accepted\n",
+          "The four columns after `poses` are disjoint and add up to it.\n", GS.md_table(trans),
           "## The cost: published correct poses\n", GS.md_table(cost),
-          "## Per part\n", GS.md_table(outcome_table(d, by=("part", "method")), "{:.1f}"),
-          "## Thresholds\n", GS.md_table(_thr_table(thr_b, thr_ab)),
-          f"Median time per pose: refinement {_r(d.t_refine_ms.median())} ms, check {_r(d.t_check_ms.median(), 1)} ms.\n",
+          "## Per part, with 95% intervals over test images\n", GS.md_table(ci_table(ci, "parts")),
+          "## Thresholds\n", GS.md_table(_thr_table(thr_b, thr_ab)), THR_NOTE,
+          _timing(d, test_folders),
           "## Appendix: rotation-search arms\n", GS.md_table(appendix, "{:.1f}") if len(appendix) else "(none)\n"]
     with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md))
     d.to_csv(os.path.join(out, "evaluated.csv"), index=False)
     j.to_csv(os.path.join(out, "predictions.csv"), index=False)
+    ci.to_csv(os.path.join(out, "intervals.csv"), index=False)
     print(GS.md_table(j))
     print(f"wrote {out}/REPORT.md")
     return j
