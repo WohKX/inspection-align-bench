@@ -618,6 +618,30 @@ def test_kind_partition_adds_up():
     assert near.made_right_by_A_and_kept == 1 and near.made_right_by_A_then_rejected_by_B == 0
 
 
+def test_pilot_margins_reproduces_the_plan():
+    """analysis/pilot_margins.py gives, from the published pilot, the resampling counts and odds FOLLOWUP.md quotes."""
+    import importlib.util
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if not os.path.exists(os.path.join(root, "repair", "pilot", "pilot_evaluated.csv")):
+        return                                                    # a checkout without the pilot's outputs
+    spec = importlib.util.spec_from_file_location("pilot_margins", os.path.join(root, "analysis", "pilot_margins.py"))
+    pm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pm)
+    assert abs(pm.binom_at_least(1, 5, 0.25) - (1 - 0.75 ** 5)) < 1e-12
+    with tempfile.TemporaryDirectory() as tmp:
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            pm.main(["--out", tmp])
+        t = pd.read_csv(os.path.join(tmp, "resampling.csv"))
+        held = dict(zip(t.prediction + " " + t.bound, t.held_in))
+        assert held["P4 >= 80%"].startswith("3998 of 4000"), held
+        assert held["P5 >= 90%"].startswith("3758 of 4000"), held
+        md = open(os.path.join(tmp, "REPORT.md"), encoding="utf-8").read()
+        assert "**76%**" in md and "**91%**" in md
+    plan = open(os.path.join(root, "FOLLOWUP.md"), encoding="utf-8").read()
+    assert "P4 held in 3,998, P5 in 3,758" in plan
+
+
 def test_repair_pipeline_on_demo():
     """score -> pilot -> report on the synthetic demo; the test-image guard refuses a plan that is a draft."""
     import make_demo

@@ -1,0 +1,5 @@
+prediction,quantity,bound,estimate,p5,p95,held_in
+P4,"rejected by A then B, of LightGlue on DISK's accepted poses beyond 4 x tau",>= 80%,89.7%,85.5%,94.3%,3998 of 4000 (99.95%)
+P5,"kept, of SIFT + RANSAC's and LightGlue on SIFT's correct poses",>= 90%,95.0%,89.2%,96.6%,3758 of 4000 (93.95%)
+P7,"LightGlue on DISK silent wrong, all pairs",< 15%,5.3%,2.7%,8.7%,4000 of 4000 (100.00%)
+P7,"LightGlue on DISK correct, all pairs",>= 24%,36.7%,32.7%,40.0%,4000 of 4000 (100.00%)

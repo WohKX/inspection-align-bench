@@ -103,10 +103,11 @@ its calibration poses was right. So B rejects every screw pose.
 **Predictions.** Each is judged as written, on the test images. P1-P3 rest on the published results only: on 84 of the 86
 VisA near misses the contour method's own pose is right and within 2 x tau of LightGlue on DISK's pose; no correct VisA pose
 sits within reach of a wrong contour pose, while on the screw the edge optimum lies 1-3 x tau off on 34% of pairs. P4-P8 rest
-on the pilot: its rates per part, weighted by the test set's mix of parts, less a margin. P4, P5 and P7 each held in at least
-94% of 4,000 resamples of the calibration images (test images resampled within each part). P6 and P8 have small pools (5 and
-14). P8 holds with a chance of about 90% at the screw's 34%. P6's second half holds with a chance of about 75%, if A lets
-about 1 in 4 shifted poses through at the test run's threshold, as on the calibration images.
+on the pilot: its rates per part, weighted by the test set's mix of parts, less a margin. In 4,000 resamples of the
+calibration images (test images resampled within each part), P4 held in 3,998, P5 in 3,758 (94%) and P7 in all 4,000
+(`analysis/pilot_margins.py`). P6 and P8 have small pools (5 and 14). P8 holds with a chance of about 90% at the screw's
+34%. P6's second half holds with a chance of about 75%, if A lets about 1 in 4 shifted poses through at the test run's
+threshold, as on the calibration images.
 
 * **P1.** A turns at least 80 of LightGlue on DISK's 101 near misses into correct poses.
 * **P2 (a sanity check, not a prediction).** A turns at most 2 of LightGlue on DISK's 152 wrong poses beyond 10 x tau into
@@ -196,3 +197,7 @@ python -m inspalign.repair report --test repair/pcb repair/metal_nut repair/scre
     value comparing false. The 95% intervals now cover all four outcomes per method and part and pooled (section 6);
     before, only pooled correct and silent wrong.
   * Sections 3 and 5: the effective reach of A in the pilot, its scale bound, and that A also runs on contour matching.
+* 2026-12-08 (0.11.4): `analysis/pilot_margins.py` added. It reproduces from published files the resampling and the odds
+  quoted in section 7 (P4 3,998 of 4,000 resamples, P5 3,758, P7 all 4,000; P6's second half 76%, P8 91%); before, they came
+  from a script that was not in the repository. Section 7 said P4, P5 and P7 "each held in at least 94%"; P5's share is
+  93.95%, so section 7 now gives the counts. No prediction changed. No test image had been scored.

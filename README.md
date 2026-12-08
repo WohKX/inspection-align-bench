@@ -32,6 +32,9 @@ two public datasets, hand-clicked ground truth, one command per part.
 * [`FOLLOWUP.md`](FOLLOWUP.md): the next experiment (a refinement step and an independent check on the existing poses),
   written down before it is run, with its predictions. `python -m inspalign.repair` runs it: `score` (needs the images),
   `pilot` (calibration images only), `report` (test images, refused until the plan is committed).
+* [`analysis/pilot_margins/REPORT.md`](analysis/pilot_margins/REPORT.md): how safe the margins of the predictions are, from
+  the pilot alone (4,000 resamples of the calibration images, and binomial odds for the two small pools). Rebuild:
+  `python analysis/pilot_margins.py`.
 * From 0.10.0 every number shown is rounded half up (26.5 -> 27); this moved 14 cells of `report/REPORT.md` by one point.
 
 ## What is measured
